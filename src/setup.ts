@@ -163,6 +163,7 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   }
   // Left from older versions, which also had a webhook mode.
   for (const key of ["mode", "webhook", "signingSecret"]) delete seatalk[key];
+  delete orcaCfg.turnTimeoutSec; // the connector now waits as long as the turn runs
 
   // Orca
   let orca: OrcaCli;

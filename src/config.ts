@@ -21,8 +21,6 @@ const OrcaSchema = z.object({
   bot: required("orca.bot is required: run `orca-seatalk setup --bot <name>`"),
   /** per-conversation: one bot chat per SeaTalk DM / group / thread. home: everything goes to the bot's Home Chat. */
   sessions: z.enum(["per-conversation", "home"]).default("per-conversation"),
-  /** How long to wait for one bot turn before giving up on posting its reply. */
-  turnTimeoutSec: z.number().int().positive().default(1800),
 });
 
 const AccessSchema = z.object({

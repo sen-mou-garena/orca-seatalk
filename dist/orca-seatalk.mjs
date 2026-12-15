@@ -12188,17 +12188,16 @@ ${collected.body}` : collected.body;
       const active = { sessionId: session.sessionId, open: true, steers: [] };
       conv.active = active;
       if (conv.pending.length > 0 && this.canSteer(conv)) this.steer(conv);
-      const deadline = Date.now() + this.cfg.orca.turnTimeoutSec * 1e3;
       const polling = this.cfg.behavior.streaming ? this.pollProgress(session.sessionId, ref, responder, typing) : null;
       let verdict;
       try {
-        verdict = await this.waitForTurn(requestId, responder, deadline);
+        verdict = await this.waitForTurn(requestId, responder);
       } finally {
         active.open = false;
         await polling?.stop();
         await conv.steering;
       }
-      const segments = await this.settleSteers(active, { ref, verdict }, responder, deadline);
+      const segments = await this.settleSteers(active, { ref, verdict }, responder);
       typing.stop();
       const anyDone = segments.some((s) => s.verdict.status === "done");
       const entries = anyDone ? (await this.orca.read(session.sessionId, 100)).entries ?? [] : [];
@@ -12249,14 +12248,13 @@ ${collected.body}` : collected.body;
   /** Waits for the messages steered into a turn. A steer normally joins the running turn and ends
    *  with it; one that reached Orca just after the turn ended ran as a turn of its own, and starts a
    *  new reply segment. */
-  async settleSteers(active, head, responder, deadline) {
+  async settleSteers(active, head, responder) {
     const segments = [head];
     for (const s of active.steers) {
-      const v = await this.waitForTurn(s.requestId, responder, deadline);
+      const v = await this.waitForTurn(s.requestId, responder);
       const current = segments[segments.length - 1];
       if (v.status === "done" && v.turn === "own") segments.push({ ref: s.ref, verdict: v });
       else if (v.status === "done") current.verdict = current.verdict.status === "done" ? v : current.verdict;
-      else if (v.status === "deadline") current.verdict = v;
       else this.log.warn("steered message not answered", { requestId: s.requestId, status: v.status });
     }
     return segments;
@@ -12312,13 +12310,12 @@ ${collected.body}` : collected.body;
     }
     return { body: parts.join("\n"), attachments, multipleSenders };
   }
-  async waitForTurn(requestId, responder, deadline) {
+  /** Waits as long as the turn runs: Orca sets no limit on a turn (it may wait hours on its owner),
+   *  so neither does the connector. Orca ending the turn, or becoming unreachable, ends the wait. */
+  async waitForTurn(requestId, responder) {
     let toldBlocked = false;
     for (; ; ) {
-      const remaining = Math.floor((deadline - Date.now()) / 1e3);
-      if (remaining <= 0) return { status: "deadline" };
-      const slice = this.cfg.behavior.streaming ? Math.min(60, remaining) : Math.min(600, remaining);
-      const r = await this.orca.wait(requestId, slice);
+      const r = await this.orca.wait(requestId, this.cfg.behavior.streaming ? 60 : 600);
       if (r.status !== "timed_out") return r;
       if (r.blockedOn && !toldBlocked) {
         toldBlocked = true;
@@ -12329,10 +12326,6 @@ ${collected.body}` : collected.body;
     }
   }
   async deliver(entries, ref, endRef, verdict, responder) {
-    if (verdict.status === "deadline") {
-      await responder.status(`The bot is still working after ${Math.round(this.cfg.orca.turnTimeoutSec / 60)} minutes; I stopped waiting. Its owner can see the result in Orca.`);
-      return;
-    }
     if (verdict.status !== "done") {
       const reason = "reason" in verdict ? verdict.reason : verdict.status;
       this.log.warn("turn not done", { status: verdict.status, reason });
@@ -32139,9 +32132,7 @@ var OrcaSchema = external_exports.object({
   /** The Orca bot that answers, by name or id (see `orca bot list`). */
   bot: required2("orca.bot is required: run `orca-seatalk setup --bot <name>`"),
   /** per-conversation: one bot chat per SeaTalk DM / group / thread. home: everything goes to the bot's Home Chat. */
-  sessions: external_exports.enum(["per-conversation", "home"]).default("per-conversation"),
-  /** How long to wait for one bot turn before giving up on posting its reply. */
-  turnTimeoutSec: external_exports.number().int().positive().default(1800)
+  sessions: external_exports.enum(["per-conversation", "home"]).default("per-conversation")
 });
 var AccessSchema = external_exports.object({
   /** allowlist: only `allowFrom`. open: anyone who can DM the SeaTalk bot. disabled: ignore DMs. */
@@ -32730,6 +32721,7 @@ async function runSetup(o) {
     if (seatalk[key] !== void 0 && !real(seatalk[key])) delete seatalk[key];
   }
   for (const key of ["mode", "webhook", "signingSecret"]) delete seatalk[key];
+  delete orcaCfg.turnTimeoutSec;
   let orca;
   try {
     orca = new OrcaCli(findOrcaBin(real(orcaCfg.bin)));

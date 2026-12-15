@@ -8,8 +8,7 @@
   },
   "orca": {
     "bot": "Default Orca Bot",
-    "sessions": "per-conversation",
-    "turnTimeoutSec": 1800
+    "sessions": "per-conversation"
   },
   "access": {
     "dmPolicy": "allowlist",

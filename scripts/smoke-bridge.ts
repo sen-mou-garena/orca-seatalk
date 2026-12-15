@@ -14,7 +14,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "orca-seatalk-smoke-"));
 const cfg: Config = {
   ...ConfigSchema.parse({
     seatalk: { appId: "smoke", appSecret: "smoke" },
-    orca: { bot: botName, turnTimeoutSec: 600 },
+    orca: { bot: botName },
     access: { allowFrom: ["E-SMOKE"] },
     behavior: { debounceMs: 10 },
   }),

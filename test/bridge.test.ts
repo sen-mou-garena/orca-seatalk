@@ -13,6 +13,9 @@ class FakeOrca {
   readonly sends: Array<{ text: string; now: boolean; requestId: string }> = [];
   readonly entries: AgentReadEntry[] = [];
   private readonly waits = new Map<string, { promise: Promise<AgentWaitResult>; resolve: (v: AgentWaitResult) => void }>();
+  /** How many more waits on a request id report the turn as still running. */
+  readonly stalls = new Map<string, number>();
+  waitCalls = 0;
 
   async send(_sessionId: string, text: string, opts: { now?: boolean } = {}): Promise<string> {
     const requestId = `r${this.sends.length + 1}`;
@@ -20,7 +23,13 @@ class FakeOrca {
     this.entries.push({ kind: "message", role: "user", text });
     return requestId;
   }
-  wait(requestId: string): Promise<AgentWaitResult> {
+  async wait(requestId: string): Promise<AgentWaitResult> {
+    this.waitCalls++;
+    const left = this.stalls.get(requestId) ?? 0;
+    if (left > 0) {
+      this.stalls.set(requestId, left - 1);
+      return { status: "timed_out", stage: "running" };
+    }
     return this.slot(requestId).promise;
   }
   async read(): Promise<{ entries: AgentReadEntry[] }> {
@@ -116,6 +125,19 @@ async function until(cond: () => boolean, what: string): Promise<void> {
   assert.fail(`timed out waiting for ${what}`);
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
+
+test("a long turn is waited out however many wait slices it takes, then answered", async () => {
+  const { bridge, orca, replies } = setup();
+  orca.stalls.set("r1", 50); // 50 slices of 10 minutes: over 8 hours of work
+  bridge.handleEvent(dm("big job"));
+  await until(() => orca.sends.length === 1, "send");
+  await until(() => orca.waitCalls > 50, "the stalled waits");
+  assert.equal(replies.length, 0);
+  orca.say("done after a long while");
+  orca.finish("r1", "own");
+  await until(() => replies.length === 1, "reply");
+  assert.deepEqual(replies, ["done after a long while"]);
+});
 
 test("a DM message sent mid-turn is steered into the running turn and answered once", async () => {
   const { bridge, orca, replies } = setup();

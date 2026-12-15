@@ -27,7 +27,7 @@ const THREAD_MAX_PAGES = 5;
 /** Codes `orca agent send` refuses with when the chat is gone, so a new one should be started. */
 const CHAT_GONE_CODES = new Set(["agent_unknown", "agent_invalid_id"]);
 
-type Verdict = AgentWaitResult | { status: "deadline" };
+type Verdict = AgentWaitResult;
 
 /** The bot turn a conversation is waiting on, which DM messages may be steered into. */
 type ActiveTurn = {
@@ -271,19 +271,18 @@ export class Bridge {
       // Messages that came in while this turn was being set up join it too.
       if (conv.pending.length > 0 && this.canSteer(conv)) this.steer(conv);
 
-      const deadline = Date.now() + this.cfg.orca.turnTimeoutSec * 1000;
       const polling = this.cfg.behavior.streaming
         ? this.pollProgress(session.sessionId, ref, responder, typing)
         : null;
       let verdict: Verdict;
       try {
-        verdict = await this.waitForTurn(requestId, responder, deadline);
+        verdict = await this.waitForTurn(requestId, responder);
       } finally {
         active.open = false;
         await polling?.stop();
         await conv.steering;
       }
-      const segments = await this.settleSteers(active, { ref, verdict }, responder, deadline);
+      const segments = await this.settleSteers(active, { ref, verdict }, responder);
       typing.stop();
       const anyDone = segments.some((s) => s.verdict.status === "done");
       const entries = anyDone ? ((await this.orca.read(session.sessionId, 100)).entries ?? []) : [];
@@ -346,15 +345,13 @@ export class Bridge {
     active: ActiveTurn,
     head: { ref: string; verdict: Verdict },
     responder: Responder,
-    deadline: number,
   ): Promise<Array<{ ref: string; verdict: Verdict }>> {
     const segments = [head];
     for (const s of active.steers) {
-      const v = await this.waitForTurn(s.requestId, responder, deadline);
+      const v = await this.waitForTurn(s.requestId, responder);
       const current = segments[segments.length - 1]!;
       if (v.status === "done" && v.turn === "own") segments.push({ ref: s.ref, verdict: v });
       else if (v.status === "done") current.verdict = current.verdict.status === "done" ? v : current.verdict;
-      else if (v.status === "deadline") current.verdict = v;
       else this.log.warn("steered message not answered", { requestId: s.requestId, status: v.status });
     }
     return segments;
@@ -418,14 +415,13 @@ export class Bridge {
     return { body: parts.join("\n"), attachments, multipleSenders };
   }
 
-  private async waitForTurn(requestId: string, responder: Responder, deadline: number): Promise<Verdict> {
+  /** Waits as long as the turn runs: Orca sets no limit on a turn (it may wait hours on its owner),
+   *  so neither does the connector. Orca ending the turn, or becoming unreachable, ends the wait. */
+  private async waitForTurn(requestId: string, responder: Responder): Promise<Verdict> {
     let toldBlocked = false;
     for (;;) {
-      const remaining = Math.floor((deadline - Date.now()) / 1000);
-      if (remaining <= 0) return { status: "deadline" };
       // Short waits while streaming, so a block on the owner is noticed soon.
-      const slice = this.cfg.behavior.streaming ? Math.min(60, remaining) : Math.min(600, remaining);
-      const r = await this.orca.wait(requestId, slice);
+      const r = await this.orca.wait(requestId, this.cfg.behavior.streaming ? 60 : 600);
       if (r.status !== "timed_out") return r;
       if (r.blockedOn && !toldBlocked) {
         toldBlocked = true;
@@ -445,10 +441,6 @@ export class Bridge {
     verdict: Verdict,
     responder: Responder,
   ): Promise<void> {
-    if (verdict.status === "deadline") {
-      await responder.status(`The bot is still working after ${Math.round(this.cfg.orca.turnTimeoutSec / 60)} minutes; I stopped waiting. Its owner can see the result in Orca.`);
-      return;
-    }
     if (verdict.status !== "done") {
       const reason = "reason" in verdict ? verdict.reason : verdict.status;
       this.log.warn("turn not done", { status: verdict.status, reason });

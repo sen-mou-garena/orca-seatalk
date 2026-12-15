@@ -76,7 +76,6 @@ Everything, App Secret included, lives in that one file (mode 0600); `orca-seata
 | --- | --- | --- |
 | `orca.bot` | (required) | Bot name or id, as shown by `orca bot list` |
 | `orca.sessions` | `per-conversation` | `per-conversation`: one bot chat per DM, group or thread. `home`: everything goes to the bot's Home Chat |
-| `orca.turnTimeoutSec` | `1800` | How long to wait for one bot turn |
 | `access.dmPolicy` | `allowlist` | `allowlist`, `open` or `disabled` |
 | `access.allowFrom` | `[]` | Employee codes or emails. `"*"` allows everyone |
 | `access.groupPolicy` | `disabled` | `disabled`, `allowlist` (uses `groupAllowFrom` group ids) or `open` |
