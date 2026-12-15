@@ -1,0 +1,45 @@
+{
+  "seatalk": {
+    "appId": "YOUR_SEATALK_APP_ID",
+    "appSecret": "YOUR_SEATALK_APP_SECRET",
+    "mode": "websocket",
+    "signingSecret": "ONLY_FOR_WEBHOOK_MODE",
+    "webhook": {
+      "host": "0.0.0.0",
+      "port": 8080,
+      "path": "/callback"
+    },
+    "mediaAllowHosts": [
+      "openapi.seatalk.io"
+    ]
+  },
+  "orca": {
+    "bot": "Default Orca Bot",
+    "sessions": "per-conversation",
+    "turnTimeoutSec": 1800
+  },
+  "access": {
+    "dmPolicy": "allowlist",
+    "allowFrom": [
+      "you@example.com"
+    ],
+    "groupPolicy": "disabled",
+    "groupAllowFrom": [],
+    "groupSenderAllowFrom": [],
+    "denyReply": null
+  },
+  "behavior": {
+    "typingIndicator": true,
+    "typingMaxSec": 300,
+    "threadSessions": true,
+    "groupReplyInThread": false,
+    "threadRequireMention": true,
+    "groupQuoteReply": true,
+    "threadContext": true,
+    "debounceMs": 1500,
+    "steerDm": true,
+    "statusReplies": true,
+    "streaming": true,
+    "streamPollMs": 1000
+  }
+}

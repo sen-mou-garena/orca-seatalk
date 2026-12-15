@@ -1,0 +1,81 @@
+# Installing orca-seatalk — instructions for AI agents
+
+You were asked to install orca-seatalk, which connects one of the user's Orca bots to a SeaTalk bot app, so people can message that bot from SeaTalk. Follow these steps in order. Every step says when it is done.
+
+All the work is done by one command, `bin/orca-seatalk setup --json`, which you can run as often as you like: it keeps what is finished, does what is missing, and stops with a `wait` event when it needs the user. Your job is to run it, relay what it asks, and run it again.
+
+## Rules
+
+- **Never ask for, read, print or store the SeaTalk App Secret.** It goes only through `orca-seatalk secret set` (a hidden dialog or prompt that writes the macOS keychain). If the user pastes it into the chat anyway, do not reuse it: tell them to rotate it on open.seatalk.io and enter the new one in the dialog.
+- **Keep access closed.** Allow only the people the user names (by default just the user). Do not set `dmPolicy` or `groupPolicy` to `open`, and do not enable groups unless the user asks.
+- Run only `bin/orca-seatalk` from the checkout, `git`, and the `orca` CLI. Do not run `npm install` or other scripts: the checkout already contains the built program (`dist/orca-seatalk.mjs`) and runs on Orca's built-in runtime.
+- Relay every `wait` event's `say` to the user in their language, without leaving out steps, and wait for their answer before continuing.
+
+## 1. Check the prerequisites
+
+- macOS, with Orca installed and running: `orca status` reports the runtime ready. If not, ask the user to start Orca (or run `orca open`).
+- At least one Orca bot: `orca bot list`. If there is none, ask the user to create one in Orca first.
+- `git`.
+
+Done when `orca status` and `orca bot list` both work.
+
+## 2. Get the code
+
+```sh
+git clone <the repository URL you were given> ~/.orca-seatalk/app
+```
+
+If `~/.orca-seatalk/app` already exists and is a clone of the same repository, update it instead: `git -C ~/.orca-seatalk/app pull --ff-only`. Do not use another location unless the user asks: the service and the bot's tool point at this path, so it must stay put and contain no spaces.
+
+Done when `~/.orca-seatalk/app/bin/orca-seatalk version` prints a version.
+
+## 3. Run setup until it finishes
+
+```sh
+~/.orca-seatalk/app/bin/orca-seatalk setup --json [--bot "<bot name>"] [--app-id <id>] [--allow <email>]...
+```
+
+Pass what you already know; leave out what you don't. Each output line is one JSON event:
+
+| Event | Meaning | What you do |
+|---|---|---|
+| `{"event":"step", "step", "status", "detail"}` | A step is done or skipped | Nothing |
+| `{"event":"warn", "step", "detail", "fix"}` | Works, but should be fixed | Mention it; apply `fix` if it is safe |
+| `{"event":"wait", "step", "who", "say", "then"}` | Needs the user (`who: human`) or an answer (`who: input`) | Tell the user `say`, get what is needed, then do `then` |
+| `{"event":"error", "step", "code", "reason", "agent_fix"}` | Failed | Apply `agent_fix`, then run setup again |
+| `{"event":"result", "ok", "waiting", "detail"}` | Last line | `ok: true` means done |
+
+Exit code: `0` done, `3` waiting on someone, `1` error.
+
+The waits you will meet:
+
+- **`bot`** — which Orca bot should answer. Ask the user, then rerun with `--bot "<name>"`.
+- **`seatalk-app`** — the user creates or opens a bot app on open.seatalk.io; relay all of `say` (it lists the capabilities, event delivery and permissions to enable). Ask for the **App ID only**, then rerun with `--app-id <id>`.
+- **`access`** — who may message the bot. Ask for the user's company email (and anyone else they name), then rerun with `--allow <email>` once per person.
+- **`secret`** — run `~/.orca-seatalk/app/bin/orca-seatalk secret set` yourself. With no terminal attached it opens a macOS dialog on the user's screen: tell the user to paste the App Secret (open.seatalk.io › Basic Info & Credentials) there and press Save. The command checks the secret with SeaTalk before saving it, and waits up to 10 minutes. If you are on another machine than the user's screen, ask the user to run that command in their own terminal instead (in Claude Code: `! ~/.orca-seatalk/app/bin/orca-seatalk secret set`).
+- **`service`** — another connector is already running (often one the user started by hand). Ask whether to stop it; with a yes, rerun with `--replace-running`.
+
+Done when setup prints `{"event":"result","ok":true,...}` and exits 0. It has then started the connector as a launchd service (`dev.orca-seatalk`) and given the bot its `seatalk` tool.
+
+## 4. Verify
+
+```sh
+~/.orca-seatalk/app/bin/orca-seatalk doctor --json
+```
+
+Done when it prints `"ok":true`. Then ask the user to:
+
+1. On open.seatalk.io, in Event Callback, press **Re-verify** if the portal asks (the connector is connected now).
+2. Send the SeaTalk bot a direct message from an allowed account, and check that the Orca bot answers.
+
+## 5. Report to the user
+
+Tell them, briefly: which Orca bot answers on SeaTalk, who may message it, that it runs in the background and starts at login (log: `~/.orca-seatalk/logs/connector.log`), and that anyone allowed can make the bot act on this computer with the user's permissions. Mention how to update and remove it (below).
+
+## Later tasks
+
+- **Update:** `git -C ~/.orca-seatalk/app pull --ff-only && ~/.orca-seatalk/app/bin/orca-seatalk setup --json`. Setup restarts the service, which interrupts a turn in progress.
+- **Allow more people:** rerun setup with `--allow <email>` for each new person.
+- **Enable a group** (only when the user asks): add the bot to the SeaTalk group; have someone @mention the bot there; read the group id from the log line `"msg":"message refused"` (`groupId`). In `~/.orca-seatalk/config.json` set `access.groupPolicy` to `"allowlist"`, add the id to `access.groupAllowFrom`, and list who may use the bot there in `access.groupSenderAllowFrom` (emails). Then rerun setup to restart the service.
+- **Check health:** `~/.orca-seatalk/app/bin/orca-seatalk doctor`.
+- **Remove:** `~/.orca-seatalk/app/bin/orca-seatalk uninstall` stops the service and removes the bot's tool, keeping the config. Add `--purge` to also delete `~/.orca-seatalk` (except the checkout) and the keychain item.

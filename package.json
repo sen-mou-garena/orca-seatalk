@@ -1,0 +1,41 @@
+{
+  "name": "orca-seatalk",
+  "version": "0.2.0",
+  "description": "SeaTalk connector for Orca bots: talk to an Orca bot from SeaTalk DMs, groups and threads",
+  "type": "module",
+  "license": "Apache-2.0",
+  "bin": {
+    "orca-seatalk": "./bin/orca-seatalk"
+  },
+  "files": [
+    "bin/orca-seatalk",
+    "dist/orca-seatalk.mjs",
+    "config.example.json",
+    "README.md",
+    "INSTALL.md"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "npm run typecheck && npm run bundle",
+    "bundle": "esbuild src/cli.ts --bundle --platform=node --format=esm --target=node22 --outfile=dist/orca-seatalk.mjs --external:bufferutil --external:utf-8-validate --legal-comments=none --log-level=warning \"--banner:js=import{createRequire as __orcaSeatalkRequire}from'node:module';const require=__orcaSeatalkRequire(import.meta.url);\"",
+    "check-bundle": "node scripts/check-bundle.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "node --test 'test/**/*.test.ts'",
+    "verify": "npm run typecheck && npm test && npm run check-bundle",
+    "start": "node src/cli.ts start",
+    "mcp": "node src/cli.ts mcp"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/ws": "^8.18.2",
+    "esbuild": "0.28.2",
+    "typescript": "^5.9.3"
+  }
+}

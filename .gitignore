@@ -1,0 +1,8 @@
+node_modules/
+dist/*
+!dist/orca-seatalk.mjs
+*.log
+config.json
+.env
+.DS_Store
+showcase/

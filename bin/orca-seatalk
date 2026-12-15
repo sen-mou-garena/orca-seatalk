@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# orca-seatalk launcher: runs dist/orca-seatalk.mjs on Orca's built-in runtime (Electron run as
+# Node), so nothing else needs installing. Falls back to `node` 22.18+ on PATH.
+# ORCA_SEATALK_NODE=/path/to/node overrides the choice.
+set -euo pipefail
+
+source="${BASH_SOURCE[0]}"
+while [ -h "$source" ]; do
+  dir="$(cd -P "$(dirname "$source")" && pwd)"
+  source="$(readlink "$source")"
+  [[ $source != /* ]] && source="$dir/$source"
+done
+bin_dir="$(cd -P "$(dirname "$source")" && pwd)"
+root="$(dirname "$bin_dir")"
+bundle="$root/dist/orca-seatalk.mjs"
+export ORCA_SEATALK_LAUNCHER="$bin_dir/orca-seatalk"
+
+if [ ! -f "$bundle" ]; then
+  echo "orca-seatalk: $bundle is missing; this checkout is incomplete (run \`npm run build\` in a dev checkout)." >&2
+  exit 1
+fi
+
+if [ -n "${ORCA_SEATALK_NODE:-}" ]; then
+  exec "$ORCA_SEATALK_NODE" "$bundle" "$@"
+fi
+
+for app in "/Applications/Orca.app" "$HOME/Applications/Orca.app"; do
+  if [ -x "$app/Contents/MacOS/Orca" ]; then
+    ELECTRON_RUN_AS_NODE=1 exec "$app/Contents/MacOS/Orca" "$bundle" "$@"
+  fi
+done
+
+if command -v node >/dev/null 2>&1; then
+  if node -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>22||(a===22&&b>=18)?0:1)'; then
+    exec node "$bundle" "$@"
+  fi
+  echo "orca-seatalk: node $(node -v) is older than 22.18, and Orca.app was not found." >&2
+  exit 1
+fi
+echo "orca-seatalk: no runtime found. Install Orca (https://orca.dev) in /Applications, or Node.js 22.18+." >&2
+exit 1
