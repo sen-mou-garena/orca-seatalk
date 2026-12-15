@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { defaultDataDir, loadConfig } from "./config.ts";
-import { readSecret } from "./keychain.ts";
+import { configFile, defaultDataDir, loadConfig } from "./config.ts";
+import { deleteLegacySecret, readLegacySecret } from "./keychain.ts";
 import { errorText } from "./log.ts";
 import { resolveBot } from "./orca/bot-sessions.ts";
 import { findOrcaBin, OrcaCli } from "./orca/orca-cli.ts";
@@ -21,7 +21,7 @@ export const SEATALK_APP_STEPS = [
   "Create (or open) a bot app on the SeaTalk Open Platform, https://open.seatalk.io:",
   "1. Basic Info & Credentials: note the App ID. The App Secret goes in later through `orca-seatalk secret set`, never in chat.",
   "2. Enable the Bot capability and set its status to Online.",
-  "3. Event Callback: choose WebSocket delivery. (The portal's Re-verify passes once the connector is running.)",
+  "3. Event Callback: set the delivery method to WebSocket. (The portal's Re-verify passes once the connector is running.)",
   "4. Permissions: Send Message to Bot User; Set Typing Status in Private Chat and in Group Chat; Get Chat History; Get Group Info; " +
     "Get Joined Group Chat List; Get Thread by Thread ID (private chat and groups); Get Employee Code with Email.",
 ].join("\n");
@@ -91,10 +91,6 @@ function indent(s: string): string {
     .join("\n");
 }
 
-export function configFileFor(explicit: string | undefined, home: string): string {
-  return path.resolve(explicit ?? process.env.ORCA_SEATALK_CONFIG ?? path.join(home, "config.json"));
-}
-
 type Raw = Record<string, unknown>;
 
 export function readRawConfig(file: string): Raw {
@@ -117,27 +113,18 @@ export function section(raw: Raw, key: string): Raw {
 
 /** A value from the config template (`YOUR_…`) counts as unset. */
 export function real(v: unknown): string | undefined {
-  return typeof v === "string" && v.trim() && !v.startsWith("YOUR_") && !v.startsWith("ONLY_FOR_") ? v.trim() : undefined;
+  return typeof v === "string" && v.trim() && !v.startsWith("YOUR_") ? v.trim() : undefined;
 }
 
 export function runtimeName(): string {
   return process.execPath.includes(".app/Contents/MacOS/") ? "Orca's built-in runtime" : `node at ${process.execPath}`;
 }
 
-export function secretSource(appId: string | undefined, seatalk: Raw): "environment" | "config file" | "keychain" | null {
-  if (process.env.SEATALK_APP_SECRET) return "environment";
-  if (real(seatalk.appSecret)) return "config file";
-  if (appId && readSecret(appId)) return "keychain";
-  return null;
-}
-
 export type SetupOptions = {
-  configPath?: string;
   bot?: string;
   appId?: string;
   allow: string[];
   service: boolean;
-  tools: boolean;
   replaceRunning: boolean;
   json: boolean;
 };
@@ -150,13 +137,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function runSetup(o: SetupOptions): Promise<number> {
   const r = new Reporter(o.json);
   const home = defaultDataDir();
-  const file = configFileFor(o.configPath, home);
+  const file = configFile();
   const launcher = launcherPath();
 
   // Runtime
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
   if (major < 22 || (major === 22 && minor < 18)) {
-    return r.fail("runtime", "runtime_too_old", `Node ${process.versions.node} is older than 22.18`, "Install Orca (bin/orca-seatalk uses its built-in runtime) or Node 22.18+, then run setup again.");
+    return r.fail("runtime", "runtime_too_old", `Node ${process.versions.node} is older than 22.18`, "Update Orca (bin/orca-seatalk runs on its built-in runtime), then run setup again.");
   }
   r.step("runtime", `orca-seatalk with Node ${process.versions.node} (${runtimeName()})`);
   if (!fs.existsSync(launcher)) r.warn("runtime", `launcher not found at ${launcher}`, "Run setup through bin/orca-seatalk in the orca-seatalk checkout.");
@@ -171,9 +158,11 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   const seatalk = section(raw, "seatalk");
   const orcaCfg = section(raw, "orca");
   const access = section(raw, "access");
-  for (const [obj, key] of [[seatalk, "appId"], [seatalk, "appSecret"], [seatalk, "signingSecret"]] as const) {
-    if (obj[key] !== undefined && !real(obj[key])) delete obj[key];
+  for (const key of ["appId", "appSecret"]) {
+    if (seatalk[key] !== undefined && !real(seatalk[key])) delete seatalk[key];
   }
+  // Left from older versions, which also had a webhook mode.
+  for (const key of ["mode", "webhook", "signingSecret"]) delete seatalk[key];
 
   // Orca
   let orca: OrcaCli;
@@ -210,7 +199,6 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   const appId = o.appId ?? real(seatalk.appId);
   if (appId) {
     seatalk.appId = appId;
-    seatalk.mode ??= "websocket";
     r.step("seatalk-app", `App ID ${appId}`);
   } else {
     r.wait("seatalk-app", "human", SEATALK_APP_STEPS, "Ask for the App ID only (not the secret), then run setup again with --app-id <id>.");
@@ -233,24 +221,32 @@ export async function runSetup(o: SetupOptions): Promise<number> {
     );
   }
 
+  // Secret, kept in the config file. 0.2.0 kept it in the login keychain: move it over.
+  if (appId && !real(seatalk.appSecret)) {
+    const legacy = readLegacySecret(appId);
+    if (legacy) {
+      seatalk.appSecret = legacy;
+      writeRawConfig(file, raw);
+      deleteLegacySecret(appId);
+      r.step("secret", "moved the App Secret from the keychain into the config file");
+    }
+  }
+
   writeRawConfig(file, raw);
   r.step("config", file);
 
-  // Secret
   if (appId) {
-    const source = secretSource(appId, seatalk);
-    if (!source) {
+    if (real(seatalk.appSecret)) {
+      r.step("secret", "in the config file");
+    } else {
       r.wait(
         "secret",
         "human",
         `The App Secret of SeaTalk app ${appId} is needed (open.seatalk.io > Basic Info & Credentials). ` +
-          `Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it, and it goes into the login keychain. ` +
+          `Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it, and it is saved in ${file} (mode 600). ` +
           "Never ask for the secret in chat or read it yourself.",
         "Run setup again once the dialog is done.",
       );
-    } else {
-      r.step("secret", `from the ${source}`);
-      if (source === "config file") r.warn("secret", "the App Secret is stored in the config file", `Run \`${launcher} secret set\` to move it into the keychain.`);
     }
   }
 
@@ -262,7 +258,7 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   // Credentials
   let cfg;
   try {
-    cfg = loadConfig(o.configPath);
+    cfg = loadConfig();
     await new SeaTalkClient(cfg.seatalk.appId, cfg.seatalk.appSecret).getAccessToken();
     r.step("seatalk-credentials", "token issued");
   } catch (err) {
@@ -299,7 +295,7 @@ export async function runSetup(o: SetupOptions): Promise<number> {
       r.step("service", `stopped ${others.length} connector(s) running outside the service`);
     }
     try {
-      const installed = installService({ home, launcher });
+      const installed = await installService({ home, launcher });
       let st = serviceStatus(label);
       for (let i = 0; i < 40 && !st.running; i++) {
         await sleep(250);
@@ -317,15 +313,11 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   }
 
   // The bot's SeaTalk tools
-  if (!o.tools) {
-    r.skip("tools", "--no-tools");
-  } else {
-    try {
-      r.step("tools", await ensureBotTool(orca, botName ?? cfg.orca.bot, launcher));
-      if (/\s/.test(launcher)) r.warn("tools", "the checkout path contains spaces, which the tool command may not survive", "Move the checkout to a path without spaces (for example ~/.orca-seatalk/app) and run setup again.");
-    } catch (err) {
-      return r.fail("tools", "tools_failed", errorText(err), `Add it by hand: orca bot tools add "${launcher} mcp" --name seatalk --bot "${cfg.orca.bot}"`);
-    }
+  try {
+    r.step("tools", await ensureBotTool(orca, botName ?? cfg.orca.bot, launcher));
+    if (/\s/.test(launcher)) r.warn("tools", "the checkout path contains spaces, which the tool command may not survive", "Move the checkout to a path without spaces (for example ~/.orca-seatalk/app) and run setup again.");
+  } catch (err) {
+    return r.fail("tools", "tools_failed", errorText(err), `Add it by hand: orca bot tools add "${launcher} mcp" --name seatalk --bot "${cfg.orca.bot}"`);
   }
 
   r.emit({ event: "result", ok: true, detail: `connected to bot "${botName}"; message the SeaTalk bot from an allowed account to try it` });
@@ -361,14 +353,14 @@ async function waitForLog(file: string, pattern: RegExp, timeoutMs: number): Pro
   return false;
 }
 
-export type UninstallOptions = { configPath?: string; purge: boolean; json: boolean };
+export type UninstallOptions = { purge: boolean; json: boolean };
 
 /** Stops and removes the service and the bot's tool; `purge` also deletes config, chats map,
- *  media and the keychain item. */
+ *  and media. */
 export async function runUninstall(o: UninstallOptions): Promise<number> {
   const r = new Reporter(o.json);
   const home = defaultDataDir();
-  const file = configFileFor(o.configPath, home);
+  const file = configFile();
   let raw: Raw = {};
   try {
     raw = readRawConfig(file);
@@ -395,10 +387,7 @@ export async function runUninstall(o: UninstallOptions): Promise<number> {
   }
   if (o.purge) {
     const appId = real(seatalk.appId);
-    if (appId) {
-      const { deleteSecret } = await import("./keychain.ts");
-      r.step("secret", deleteSecret(appId) ? "removed the App Secret from the keychain" : "no keychain item");
-    }
+    if (appId && deleteLegacySecret(appId)) r.step("secret", "removed an old App Secret from the keychain");
     // The checkout may live inside the data dir (~/.orca-seatalk/app): keep it.
     const checkout = path.resolve(launcherPath(), "..", "..");
     let kept = "";
@@ -413,7 +402,7 @@ export async function runUninstall(o: UninstallOptions): Promise<number> {
     if (!kept) fs.rmSync(home, { recursive: true, force: true });
     r.step("data", `deleted ${home}${kept}`);
   } else {
-    r.skip("data", `kept ${home} (config, chat map, media); --purge deletes it and the keychain item`);
+    r.skip("data", `kept ${home} (config, chat map, media); --purge deletes it`);
   }
   r.emit({ event: "result", ok: true, detail: "uninstalled; the checkout itself is untouched" });
   return 0;

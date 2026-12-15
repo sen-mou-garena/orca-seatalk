@@ -2,22 +2,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
-import { readSecret } from "./keychain.ts";
+
+/** SeaTalk events arrive over the WebSocket the connector opens to SeaTalk: no public URL. */
+/** A required string whose message also covers the key being absent. */
+const required = (message: string) => z.string({ error: message }).min(1, message);
 
 const SeaTalkSchema = z.object({
-  appId: z.string().min(1, "seatalk.appId is required (or SEATALK_APP_ID)"),
-  appSecret: z.string().min(1, "the SeaTalk App Secret is missing: run `orca-seatalk secret set` (or set SEATALK_APP_SECRET)"),
-  /** Webhook mode only: verifies each callback's signature. */
-  signingSecret: z.string().optional(),
-  /** websocket: outbound connection, no public URL. webhook: SeaTalk POSTs to this process. */
-  mode: z.enum(["websocket", "webhook"]).default("websocket"),
-  webhook: z
-    .object({
-      host: z.string().default("0.0.0.0"),
-      port: z.number().int().positive().default(8080),
-      path: z.string().default("/callback"),
-    })
-    .prefault({}),
+  appId: required("seatalk.appId is required: run `orca-seatalk setup --app-id <id>`"),
+  appSecret: required("the SeaTalk App Secret is missing: run `orca-seatalk secret set`"),
   /** Hosts inbound media may be downloaded from (https only). */
   mediaAllowHosts: z.array(z.string()).default(["openapi.seatalk.io"]),
 });
@@ -26,7 +18,7 @@ const OrcaSchema = z.object({
   /** Path to the `orca` CLI; found on PATH or in Orca.app when unset. */
   bin: z.string().optional(),
   /** The Orca bot that answers, by name or id (see `orca bot list`). */
-  bot: z.string().min(1, "orca.bot is required (or ORCA_SEATALK_BOT)"),
+  bot: required("orca.bot is required: run `orca-seatalk setup --bot <name>`"),
   /** per-conversation: one bot chat per SeaTalk DM / group / thread. home: everything goes to the bot's Home Chat. */
   sessions: z.enum(["per-conversation", "home"]).default("per-conversation"),
   /** How long to wait for one bot turn before giving up on posting its reply. */
@@ -97,6 +89,11 @@ function expandHome(p: string): string {
   return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
 }
 
+/** The one config file: ~/.orca-seatalk/config.json (mode 600), App Secret included. */
+export function configFile(): string {
+  return path.join(defaultDataDir(), "config.json");
+}
+
 function readJson(file: string): Record<string, unknown> {
   const raw = fs.readFileSync(file, "utf8");
   try {
@@ -111,69 +108,27 @@ function section(obj: Record<string, unknown>, key: string): Record<string, unkn
   return value && typeof value === "object" ? { ...(value as Record<string, unknown>) } : {};
 }
 
-/** Reads the config file (if any) and lets environment variables fill or override secrets. */
-export function loadConfig(explicitPath?: string): Config {
-  const dataDirFromEnv = defaultDataDir();
-  const candidate =
-    explicitPath ?? process.env.ORCA_SEATALK_CONFIG ?? path.join(dataDirFromEnv, "config.json");
-  const configPath = fs.existsSync(expandHome(candidate)) ? expandHome(candidate) : null;
-  if (explicitPath && !configPath) {
-    throw new Error(`Config file not found: ${explicitPath}`);
-  }
+/** Reads the config file. Only ORCA_BIN may override it (where the `orca` CLI is). */
+export function loadConfig(): Config {
+  const file = configFile();
+  const configPath = fs.existsSync(file) ? file : null;
   const raw = configPath ? readJson(configPath) : {};
 
   const seatalk = section(raw, "seatalk");
   const orca = section(raw, "orca");
-  const env = process.env;
-  if (env.SEATALK_APP_ID) seatalk.appId = env.SEATALK_APP_ID;
-  if (env.SEATALK_APP_SECRET) seatalk.appSecret = env.SEATALK_APP_SECRET;
-  if (env.SEATALK_SIGNING_SECRET) seatalk.signingSecret = env.SEATALK_SIGNING_SECRET;
-  if (env.ORCA_SEATALK_BOT) orca.bot = env.ORCA_SEATALK_BOT;
-  if (env.ORCA_BIN) orca.bin = env.ORCA_BIN;
-  if (!seatalk.appSecret && typeof seatalk.appId === "string") {
-    const fromKeychain = readSecret(seatalk.appId);
-    if (fromKeychain) seatalk.appSecret = fromKeychain;
-  }
+  if (process.env.ORCA_BIN) orca.bin = process.env.ORCA_BIN;
 
   const parsed = ConfigSchema.safeParse({ ...raw, seatalk, orca });
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`)
       .join("\n");
-    throw new Error(`Invalid orca-seatalk config${configPath ? ` (${configPath})` : ""}:\n${issues}`);
+    throw new Error(`Invalid orca-seatalk config (${file}${configPath ? "" : ", not found"}):\n${issues}`);
   }
   const cfg = parsed.data;
-  if (cfg.seatalk.mode === "webhook" && !cfg.seatalk.signingSecret) {
-    throw new Error("seatalk.signingSecret is required in webhook mode (or SEATALK_SIGNING_SECRET)");
-  }
   return {
     ...cfg,
-    dataDir: expandHome(cfg.dataDir ?? dataDirFromEnv),
+    dataDir: expandHome(cfg.dataDir ?? defaultDataDir()),
     configPath,
   };
 }
-
-export const CONFIG_TEMPLATE = {
-  seatalk: {
-    appId: "YOUR_SEATALK_APP_ID",
-    appSecret: "YOUR_SEATALK_APP_SECRET",
-    mode: "websocket",
-  },
-  orca: {
-    bot: "Default Orca Bot",
-    sessions: "per-conversation",
-  },
-  access: {
-    dmPolicy: "allowlist",
-    allowFrom: ["you@example.com"],
-    groupPolicy: "disabled",
-    groupAllowFrom: [],
-    groupSenderAllowFrom: [],
-  },
-  behavior: {
-    typingIndicator: true,
-    threadSessions: true,
-    groupReplyInThread: false,
-    streaming: true,
-  },
-};

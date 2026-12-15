@@ -1,4 +1,4 @@
-/** The envelope SeaTalk delivers every event in, over webhook or WebSocket. */
+/** The envelope SeaTalk delivers every event in over the WebSocket. */
 export type SeaTalkEvent = {
   event_id: string;
   event_type: string;

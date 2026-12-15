@@ -6,7 +6,7 @@ All the work is done by one command, `bin/orca-seatalk setup --json`, which you 
 
 ## Rules
 
-- **Never ask for, read, print or store the SeaTalk App Secret.** It goes only through `orca-seatalk secret set` (a hidden dialog or prompt that writes the macOS keychain). If the user pastes it into the chat anyway, do not reuse it: tell them to rotate it on open.seatalk.io and enter the new one in the dialog.
+- **Never ask for, read, print or store the SeaTalk App Secret.** It goes only through `orca-seatalk secret set` (a hidden dialog or prompt that saves it in `~/.orca-seatalk/config.json`, mode 600). That file therefore holds the secret: never print it or show it to the user, and when a task needs another setting changed there, change only that key (for example with a short script) without reading `seatalk.appSecret`. If the user pastes it into the chat anyway, do not reuse it: tell them to rotate it on open.seatalk.io and enter the new one in the dialog.
 - **Keep access closed.** Allow only the people the user names (by default just the user). Do not set `dmPolicy` or `groupPolicy` to `open`, and do not enable groups unless the user asks.
 - Run only `bin/orca-seatalk` from the checkout, `git`, and the `orca` CLI. Do not run `npm install` or other scripts: the checkout already contains the built program (`dist/orca-seatalk.mjs`) and runs on Orca's built-in runtime.
 - Relay every `wait` event's `say` to the user in their language, without leaving out steps, and wait for their answer before continuing.
@@ -78,4 +78,4 @@ Tell them, briefly: which Orca bot answers on SeaTalk, who may message it, that 
 - **Allow more people:** rerun setup with `--allow <email>` for each new person.
 - **Enable a group** (only when the user asks): add the bot to the SeaTalk group; have someone @mention the bot there; read the group id from the log line `"msg":"message refused"` (`groupId`). In `~/.orca-seatalk/config.json` set `access.groupPolicy` to `"allowlist"`, add the id to `access.groupAllowFrom`, and list who may use the bot there in `access.groupSenderAllowFrom` (emails). Then rerun setup to restart the service.
 - **Check health:** `~/.orca-seatalk/app/bin/orca-seatalk doctor`.
-- **Remove:** `~/.orca-seatalk/app/bin/orca-seatalk uninstall` stops the service and removes the bot's tool, keeping the config. Add `--purge` to also delete `~/.orca-seatalk` (except the checkout) and the keychain item.
+- **Remove:** `~/.orca-seatalk/app/bin/orca-seatalk uninstall` stops the service and removes the bot's tool, keeping the config. Add `--purge` to also delete `~/.orca-seatalk` (except the checkout), config and App Secret included.

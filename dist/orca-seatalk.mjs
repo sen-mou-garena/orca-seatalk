@@ -12,14 +12,6 @@ var __require = /* @__PURE__ */ ((x) => typeof require !== "undefined" ? require
   if (typeof require !== "undefined") return require.apply(this, arguments);
   throw Error('Dynamic require of "' + x + '" is not supported');
 });
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e) {
-    throw err = [e], e;
-  }
-};
 var __commonJS = (cb, mod) => function __require2() {
   try {
     return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
@@ -47,58 +39,6 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
   isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
   mod
 ));
-
-// src/keychain.ts
-var keychain_exports = {};
-__export(keychain_exports, {
-  deleteSecret: () => deleteSecret,
-  keychainAvailable: () => keychainAvailable,
-  readSecret: () => readSecret,
-  writeSecret: () => writeSecret
-});
-import { execFileSync } from "node:child_process";
-function keychainAvailable() {
-  return process.platform === "darwin";
-}
-function readSecret(appId) {
-  if (!keychainAvailable() || !appId) return null;
-  try {
-    const out = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", appId, "-w"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    });
-    return out.replace(/\n$/, "") || null;
-  } catch {
-    return null;
-  }
-}
-function writeSecret(appId, secret) {
-  if (!keychainAvailable()) throw new Error("The keychain is only available on macOS; use SEATALK_APP_SECRET instead.");
-  if (/[\n\r]/.test(secret)) throw new Error("The secret must be a single line.");
-  const q = (s) => `"${s.replace(/(["\\])/g, "\\$1")}"`;
-  execFileSync("security", ["-i"], {
-    input: `add-generic-password -U -s ${q(SERVICE)} -a ${q(appId)} -l ${q(`orca-seatalk ${appId}`)} -w ${q(secret)}
-`,
-    stdio: ["pipe", "ignore", "pipe"]
-  });
-  if (readSecret(appId) !== secret) throw new Error("The keychain did not keep the secret.");
-}
-function deleteSecret(appId) {
-  if (!keychainAvailable() || !appId) return false;
-  try {
-    execFileSync("security", ["delete-generic-password", "-s", SERVICE, "-a", appId], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-var SERVICE;
-var init_keychain = __esm({
-  "src/keychain.ts"() {
-    "use strict";
-    SERVICE = "orca-seatalk";
-  }
-});
 
 // node_modules/ajv/dist/compile/codegen/code.js
 var require_code = __commonJS({
@@ -3329,8 +3269,8 @@ var require_utils = __commonJS({
       }
       return ind;
     }
-    function removeDotSegments(path11) {
-      let input2 = path11;
+    function removeDotSegments(path10) {
+      let input2 = path10;
       const output2 = [];
       let nextSlash = -1;
       let len = 0;
@@ -3404,11 +3344,11 @@ var require_utils = __commonJS({
       }
       return output2.join("");
     }
-    function removeDotSegmentsRelative(path11) {
-      if (path11 === "" || path11[0] === "/") {
-        return removeDotSegments(path11);
+    function removeDotSegmentsRelative(path10) {
+      if (path10 === "" || path10[0] === "/") {
+        return removeDotSegments(path10);
       }
-      const segments = path11.split("/");
+      const segments = path10.split("/");
       const last = segments.length - 1;
       const output2 = [];
       let trailingDirectory = false;
@@ -3771,8 +3711,8 @@ var require_schemes = __commonJS({
       }
       if (wsComponent.resourceName) {
         const queryIndex = wsComponent.resourceName.indexOf("?");
-        const path11 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
-        wsComponent.path = path11 && path11 !== "/" ? path11 : void 0;
+        const path10 = queryIndex === -1 ? wsComponent.resourceName : wsComponent.resourceName.slice(0, queryIndex);
+        wsComponent.path = path10 && path10 !== "/" ? path10 : void 0;
         wsComponent.query = queryIndex === -1 ? void 0 : wsComponent.resourceName.slice(queryIndex + 1);
         wsComponent.resourceName = void 0;
       }
@@ -3831,7 +3771,7 @@ var require_schemes = __commonJS({
       urnComponent.nss = (uuidComponent.uuid || "").toLowerCase();
       return urnComponent;
     }
-    var http2 = (
+    var http = (
       /** @type {SchemeHandler} */
       {
         scheme: "http",
@@ -3844,7 +3784,7 @@ var require_schemes = __commonJS({
       /** @type {SchemeHandler} */
       {
         scheme: "https",
-        domainHost: http2.domainHost,
+        domainHost: http.domainHost,
         parse: httpParse,
         serialize: httpSerialize
       }
@@ -3888,7 +3828,7 @@ var require_schemes = __commonJS({
     var SCHEMES = (
       /** @type {Record<SchemeName, SchemeHandler>} */
       {
-        http: http2,
+        http,
         https,
         ws,
         wss,
@@ -6751,8 +6691,8 @@ var require_discriminator = __commonJS({
           if (!tagRequired)
             throw new Error(`discriminator: "${tagName}" must be required`);
           return oneOfMapping;
-          function hasRequired({ required: required2 }) {
-            return Array.isArray(required2) && required2.includes(tagName);
+          function hasRequired({ required: required3 }) {
+            return Array.isArray(required3) && required3.includes(tagName);
           }
           function addMappings(sch, i) {
             if (sch.const) {
@@ -7309,12 +7249,12 @@ var require_dist = __commonJS({
         throw new Error(`Unknown format "${name}"`);
       return f;
     };
-    function addFormats(ajv, list, fs10, exportName) {
+    function addFormats(ajv, list, fs9, exportName) {
       var _a3;
       var _b;
       (_a3 = (_b = ajv.opts.code).formats) !== null && _a3 !== void 0 ? _a3 : _b.formats = (0, codegen_1._)`require("ajv-formats/dist/formats").${exportName}`;
       for (const f of list)
-        ajv.addFormat(f, fs10[f]);
+        ajv.addFormat(f, fs9[f]);
     }
     module.exports = exports = formatsPlugin;
     Object.defineProperty(exports, "__esModule", { value: true });
@@ -9625,11 +9565,11 @@ var require_websocket = __commonJS({
     "use strict";
     var EventEmitter = __require("events");
     var https = __require("https");
-    var http2 = __require("http");
+    var http = __require("http");
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash3 } = __require("crypto");
+    var { randomBytes: randomBytes2, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10184,7 +10124,7 @@ var require_websocket = __commonJS({
       }
       const defaultPort = isSecure ? 443 : 80;
       const key = randomBytes2(16).toString("base64");
-      const request = isSecure ? https.request : http2.request;
+      const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
       opts.createConnection = opts.createConnection || (isSecure ? tlsConnect : netConnect);
@@ -10326,7 +10266,7 @@ var require_websocket = __commonJS({
           abortHandshake(websocket, socket, "Invalid Upgrade header");
           return;
         }
-        const digest = createHash3("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         if (res.headers["sec-websocket-accept"] !== digest) {
           abortHandshake(websocket, socket, "Invalid Sec-WebSocket-Accept header");
           return;
@@ -10709,9 +10649,9 @@ var require_websocket_server = __commonJS({
   "node_modules/ws/lib/websocket-server.js"(exports, module) {
     "use strict";
     var EventEmitter = __require("events");
-    var http2 = __require("http");
+    var http = __require("http");
     var { Duplex } = __require("stream");
-    var { createHash: createHash3 } = __require("crypto");
+    var { createHash: createHash2 } = __require("crypto");
     var extension2 = require_extension();
     var PerMessageDeflate2 = require_permessage_deflate();
     var subprotocol2 = require_subprotocol();
@@ -10793,8 +10733,8 @@ var require_websocket_server = __commonJS({
           );
         }
         if (options.port != null) {
-          this._server = http2.createServer((req, res) => {
-            const body = http2.STATUS_CODES[426];
+          this._server = http.createServer((req, res) => {
+            const body = http.STATUS_CODES[426];
             res.writeHead(426, {
               "Content-Length": body.length,
               "Content-Type": "text/plain"
@@ -11021,7 +10961,7 @@ var require_websocket_server = __commonJS({
           );
         }
         if (this._state > RUNNING) return abortHandshake(socket, 503);
-        const digest = createHash3("sha1").update(key + GUID).digest("base64");
+        const digest = createHash2("sha1").update(key + GUID).digest("base64");
         const headers = [
           "HTTP/1.1 101 Switching Protocols",
           "Upgrade: websocket",
@@ -11083,7 +11023,7 @@ var require_websocket_server = __commonJS({
       this.destroy();
     }
     function abortHandshake(socket, code, message, headers) {
-      message = message || http2.STATUS_CODES[code];
+      message = message || http.STATUS_CODES[code];
       headers = {
         Connection: "close",
         "Content-Type": "text/html",
@@ -11092,7 +11032,7 @@ var require_websocket_server = __commonJS({
       };
       socket.once("finish", socket.destroy);
       socket.end(
-        `HTTP/1.1 ${code} ${http2.STATUS_CODES[code]}\r
+        `HTTP/1.1 ${code} ${http.STATUS_CODES[code]}\r
 ` + Object.keys(headers).map((h) => `${h}: ${headers[h]}`).join("\r\n") + "\r\n\r\n" + message
       );
     }
@@ -11107,10 +11047,6 @@ var require_websocket_server = __commonJS({
     }
   }
 });
-
-// src/cli.ts
-import * as fs9 from "node:fs";
-import * as path10 from "node:path";
 
 // src/bridge.ts
 import * as path5 from "node:path";
@@ -13289,10 +13225,10 @@ function mergeDefs(...defs) {
 function cloneDef(schema) {
   return mergeDefs(schema._zod.def);
 }
-function getElementAtPath(obj, path11) {
-  if (!path11)
+function getElementAtPath(obj, path10) {
+  if (!path10)
     return obj;
-  return path11.reduce((acc, key) => acc?.[key], obj);
+  return path10.reduce((acc, key) => acc?.[key], obj);
 }
 function promiseAllObject(promisesObj) {
   const keys = Object.keys(promisesObj);
@@ -13632,11 +13568,11 @@ function explicitlyAborted(x, startIndex = 0) {
   }
   return false;
 }
-function prefixIssues(path11, issues) {
+function prefixIssues(path10, issues) {
   return issues.map((iss) => {
     var _a3;
     (_a3 = iss).path ?? (_a3.path = []);
-    iss.path.unshift(path11);
+    iss.path.unshift(path10);
     return iss;
   });
 }
@@ -13946,7 +13882,7 @@ function $constructor(name, initializer3, proto, params) {
   Internals.prototype = zodProto;
   const protoMembers = proto;
   const initialized = protoMembers && /* @__PURE__ */ new WeakSet();
-  function init2(inst, def) {
+  function init(inst, def) {
     if (!inst._zod) {
       _zodDesc.value = new Internals(def);
       try {
@@ -13986,7 +13922,7 @@ function $constructor(name, initializer3, proto, params) {
   Object.defineProperty(Definition, "name", { value: name });
   function _(def) {
     const inst = params?.Parent ? newError(Definition) : this;
-    init2(inst, def);
+    init(inst, def);
     const deferred = inst._zod.deferred;
     if (deferred) {
       for (const fn of deferred) {
@@ -13999,7 +13935,7 @@ function $constructor(name, initializer3, proto, params) {
       pp(inst);
     return inst;
   }
-  Object.defineProperty(_, "init", { value: init2 });
+  Object.defineProperty(_, "init", { value: init });
   Object.defineProperty(_, Symbol.hasInstance, {
     value: (inst) => {
       if (params?.Parent && inst instanceof params.Parent)
@@ -14098,16 +14034,16 @@ function flattenError(error62, mapper = (issue2) => issue2.message) {
 }
 function formatError(error62, mapper = (issue2) => issue2.message) {
   const fieldErrors = { _errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path10 = []) => {
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           fieldErrors._errors.push(mapper(issue2));
         } else {
@@ -14146,17 +14082,17 @@ function formatError(error62, mapper = (issue2) => issue2.message) {
 }
 function treeifyError(error62, mapper = (issue2) => issue2.message) {
   const result = { errors: [] };
-  const processError = (error63, path11 = []) => {
+  const processError = (error63, path10 = []) => {
     var _a3;
     for (const issue2 of error63.issues) {
       if (issue2.code === "invalid_union" && issue2.errors.length) {
-        issue2.errors.map((issues) => processError({ issues }, [...path11, ...issue2.path]));
+        issue2.errors.map((issues) => processError({ issues }, [...path10, ...issue2.path]));
       } else if (issue2.code === "invalid_key") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else if (issue2.code === "invalid_element") {
-        processError({ issues: issue2.issues }, [...path11, ...issue2.path]);
+        processError({ issues: issue2.issues }, [...path10, ...issue2.path]);
       } else {
-        const fullpath = [...path11, ...issue2.path];
+        const fullpath = [...path10, ...issue2.path];
         if (fullpath.length === 0) {
           result.errors.push(mapper(issue2));
           continue;
@@ -14195,8 +14131,8 @@ function treeifyError(error62, mapper = (issue2) => issue2.message) {
 }
 function toDotPath(_path) {
   const segs = [];
-  const path11 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
-  for (const seg of path11) {
+  const path10 = _path.map((seg) => typeof seg === "object" ? seg.key : seg);
+  for (const seg of path10) {
     if (typeof seg === "number")
       segs.push(`[${seg}]`);
     else if (typeof seg === "symbol")
@@ -28323,7 +28259,7 @@ function foldObjects(members2) {
     objects.push(member);
   }
   const properties = {};
-  const required2 = /* @__PURE__ */ new Set();
+  const required3 = /* @__PURE__ */ new Set();
   for (const object3 of objects) {
     for (const key in object3.properties) {
       if (Object.prototype.hasOwnProperty.call(properties, key))
@@ -28340,11 +28276,11 @@ function foldObjects(members2) {
       assignProp(properties, key, merged);
     }
     for (const key of object3.required ?? [])
-      required2.add(key);
+      required3.add(key);
   }
   const folded = { type: "object", properties };
-  if (required2.size)
-    folded.required = [...required2];
+  if (required3.size)
+    folded.required = [...required3];
   if (objects.every((object3) => object3.additionalProperties === false)) {
     folded.additionalProperties = false;
   } else {
@@ -31334,13 +31270,13 @@ function resolveRef(ref, ctx) {
   if (!ref.startsWith("#")) {
     throw new Error("External $ref is not supported, only local refs (#/...) are allowed");
   }
-  const path11 = ref.slice(1).split("/").filter(Boolean);
-  if (path11.length === 0) {
+  const path10 = ref.slice(1).split("/").filter(Boolean);
+  if (path10.length === 0) {
     return ctx.rootSchema;
   }
   const defsKey = ctx.version === "draft-2020-12" ? "$defs" : "definitions";
-  if (path11[0] === defsKey) {
-    const key = path11[1] === void 0 ? void 0 : decodeJSONPointerSegment(path11[1]);
+  if (path10[0] === defsKey) {
+    const key = path10[1] === void 0 ? void 0 : decodeJSONPointerSegment(path10[1]);
     if (!key || !ctx.defs[key]) {
       throw new Error(`Reference not found: ${ref}`);
     }
@@ -32190,19 +32126,10 @@ function date4(params) {
 }
 
 // src/config.ts
-init_keychain();
+var required2 = (message) => external_exports.string({ error: message }).min(1, message);
 var SeaTalkSchema = external_exports.object({
-  appId: external_exports.string().min(1, "seatalk.appId is required (or SEATALK_APP_ID)"),
-  appSecret: external_exports.string().min(1, "the SeaTalk App Secret is missing: run `orca-seatalk secret set` (or set SEATALK_APP_SECRET)"),
-  /** Webhook mode only: verifies each callback's signature. */
-  signingSecret: external_exports.string().optional(),
-  /** websocket: outbound connection, no public URL. webhook: SeaTalk POSTs to this process. */
-  mode: external_exports.enum(["websocket", "webhook"]).default("websocket"),
-  webhook: external_exports.object({
-    host: external_exports.string().default("0.0.0.0"),
-    port: external_exports.number().int().positive().default(8080),
-    path: external_exports.string().default("/callback")
-  }).prefault({}),
+  appId: required2("seatalk.appId is required: run `orca-seatalk setup --app-id <id>`"),
+  appSecret: required2("the SeaTalk App Secret is missing: run `orca-seatalk secret set`"),
   /** Hosts inbound media may be downloaded from (https only). */
   mediaAllowHosts: external_exports.array(external_exports.string()).default(["openapi.seatalk.io"])
 });
@@ -32210,7 +32137,7 @@ var OrcaSchema = external_exports.object({
   /** Path to the `orca` CLI; found on PATH or in Orca.app when unset. */
   bin: external_exports.string().optional(),
   /** The Orca bot that answers, by name or id (see `orca bot list`). */
-  bot: external_exports.string().min(1, "orca.bot is required (or ORCA_SEATALK_BOT)"),
+  bot: required2("orca.bot is required: run `orca-seatalk setup --bot <name>`"),
   /** per-conversation: one bot chat per SeaTalk DM / group / thread. home: everything goes to the bot's Home Chat. */
   sessions: external_exports.enum(["per-conversation", "home"]).default("per-conversation"),
   /** How long to wait for one bot turn before giving up on posting its reply. */
@@ -32273,6 +32200,9 @@ function defaultDataDir() {
 function expandHome(p) {
   return p.startsWith("~") ? path6.join(os3.homedir(), p.slice(1)) : p;
 }
+function configFile() {
+  return path6.join(defaultDataDir(), "config.json");
+}
 function readJson(file2) {
   const raw = fs5.readFileSync(file2, "utf8");
   try {
@@ -32285,69 +32215,54 @@ function section(obj, key) {
   const value = obj[key];
   return value && typeof value === "object" ? { ...value } : {};
 }
-function loadConfig(explicitPath) {
-  const dataDirFromEnv = defaultDataDir();
-  const candidate = explicitPath ?? process.env.ORCA_SEATALK_CONFIG ?? path6.join(dataDirFromEnv, "config.json");
-  const configPath = fs5.existsSync(expandHome(candidate)) ? expandHome(candidate) : null;
-  if (explicitPath && !configPath) {
-    throw new Error(`Config file not found: ${explicitPath}`);
-  }
+function loadConfig() {
+  const file2 = configFile();
+  const configPath = fs5.existsSync(file2) ? file2 : null;
   const raw = configPath ? readJson(configPath) : {};
   const seatalk = section(raw, "seatalk");
   const orca = section(raw, "orca");
-  const env = process.env;
-  if (env.SEATALK_APP_ID) seatalk.appId = env.SEATALK_APP_ID;
-  if (env.SEATALK_APP_SECRET) seatalk.appSecret = env.SEATALK_APP_SECRET;
-  if (env.SEATALK_SIGNING_SECRET) seatalk.signingSecret = env.SEATALK_SIGNING_SECRET;
-  if (env.ORCA_SEATALK_BOT) orca.bot = env.ORCA_SEATALK_BOT;
-  if (env.ORCA_BIN) orca.bin = env.ORCA_BIN;
-  if (!seatalk.appSecret && typeof seatalk.appId === "string") {
-    const fromKeychain = readSecret(seatalk.appId);
-    if (fromKeychain) seatalk.appSecret = fromKeychain;
-  }
+  if (process.env.ORCA_BIN) orca.bin = process.env.ORCA_BIN;
   const parsed = ConfigSchema.safeParse({ ...raw, seatalk, orca });
   if (!parsed.success) {
     const issues = parsed.error.issues.map((i) => `  - ${i.path.join(".") || "(root)"}: ${i.message}`).join("\n");
-    throw new Error(`Invalid orca-seatalk config${configPath ? ` (${configPath})` : ""}:
+    throw new Error(`Invalid orca-seatalk config (${file2}${configPath ? "" : ", not found"}):
 ${issues}`);
   }
   const cfg = parsed.data;
-  if (cfg.seatalk.mode === "webhook" && !cfg.seatalk.signingSecret) {
-    throw new Error("seatalk.signingSecret is required in webhook mode (or SEATALK_SIGNING_SECRET)");
-  }
   return {
     ...cfg,
-    dataDir: expandHome(cfg.dataDir ?? dataDirFromEnv),
+    dataDir: expandHome(cfg.dataDir ?? defaultDataDir()),
     configPath
   };
 }
-var CONFIG_TEMPLATE = {
-  seatalk: {
-    appId: "YOUR_SEATALK_APP_ID",
-    appSecret: "YOUR_SEATALK_APP_SECRET",
-    mode: "websocket"
-  },
-  orca: {
-    bot: "Default Orca Bot",
-    sessions: "per-conversation"
-  },
-  access: {
-    dmPolicy: "allowlist",
-    allowFrom: ["you@example.com"],
-    groupPolicy: "disabled",
-    groupAllowFrom: [],
-    groupSenderAllowFrom: []
-  },
-  behavior: {
-    typingIndicator: true,
-    threadSessions: true,
-    groupReplyInThread: false,
-    streaming: true
-  }
-};
 
 // src/doctor.ts
 import * as fs8 from "node:fs";
+
+// src/keychain.ts
+import { execFileSync } from "node:child_process";
+var SERVICE = "orca-seatalk";
+function readLegacySecret(appId) {
+  if (process.platform !== "darwin" || !appId) return null;
+  try {
+    const out = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", appId, "-w"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    });
+    return out.replace(/\n$/, "") || null;
+  } catch {
+    return null;
+  }
+}
+function deleteLegacySecret(appId) {
+  if (process.platform !== "darwin" || !appId) return false;
+  try {
+    execFileSync("security", ["delete-generic-password", "-s", SERVICE, "-a", appId], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // src/seatalk/client.ts
 var BASE_URL = "https://openapi.seatalk.io";
@@ -32410,9 +32325,9 @@ var SeaTalkClient = class {
     }
     return { token: data.app_access_token, expireAt: data.expire };
   }
-  async call(method, path11, body, attempt = { tokenRetried: false, rateLimited: 0 }) {
+  async call(method, path10, body, attempt = { tokenRetried: false, rateLimited: 0 }) {
     const token = await this.getAccessToken();
-    const res = await fetch(`${BASE_URL}${path11}`, {
+    const res = await fetch(`${BASE_URL}${path10}`, {
       method,
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       body: body === void 0 ? void 0 : JSON.stringify(body),
@@ -32420,21 +32335,21 @@ var SeaTalkClient = class {
     });
     const rid = res.headers.get("x-rid") ?? void 0;
     if (!res.ok) {
-      throw new SeaTalkApiError(`SeaTalk ${path11}: HTTP ${res.status} (x-rid: ${rid})`, {
+      throw new SeaTalkApiError(`SeaTalk ${path10}: HTTP ${res.status} (x-rid: ${rid})`, {
         httpStatus: res.status
       });
     }
     const data = await res.json();
     if (data.code === CODE_TOKEN_EXPIRED && !attempt.tokenRetried) {
       await this.refreshToken();
-      return this.call(method, path11, body, { ...attempt, tokenRetried: true });
+      return this.call(method, path10, body, { ...attempt, tokenRetried: true });
     }
     if (data.code === CODE_RATE_LIMITED) {
       const delay = RATE_LIMIT_RETRY_DELAYS_MS[attempt.rateLimited];
       if (delay !== void 0) {
-        logger("seatalk").warn("rate limited, retrying", { path: path11, delayMs: delay, rid });
+        logger("seatalk").warn("rate limited, retrying", { path: path10, delayMs: delay, rid });
         await new Promise((r) => setTimeout(r, delay));
-        return this.call(method, path11, body, {
+        return this.call(method, path10, body, {
           ...attempt,
           rateLimited: attempt.rateLimited + 1
         });
@@ -32442,7 +32357,7 @@ var SeaTalkClient = class {
     }
     if (data.code !== 0) {
       throw new SeaTalkApiError(
-        `SeaTalk ${path11}: code=${data.code} ${data.message ?? ""} (x-rid: ${rid})`.trim(),
+        `SeaTalk ${path10}: code=${data.code} ${data.message ?? ""} (x-rid: ${rid})`.trim(),
         { code: data.code }
       );
     }
@@ -32542,8 +32457,8 @@ var SeaTalkClient = class {
     q.set(target.kind === "group" ? "group_id" : "employee_code", target.id);
     if (opts.pageSize) q.set("page_size", String(opts.pageSize));
     if (opts.cursor) q.set("cursor", opts.cursor);
-    const path11 = target.kind === "group" ? "/messaging/v2/group_chat/get_thread_by_thread_id" : "/messaging/v2/single_chat/get_thread_by_thread_id";
-    return this.call("GET", `${path11}?${q}`);
+    const path10 = target.kind === "group" ? "/messaging/v2/group_chat/get_thread_by_thread_id" : "/messaging/v2/single_chat/get_thread_by_thread_id";
+    return this.call("GET", `${path10}?${q}`);
   }
   getGroupInfo(groupId) {
     return this.call(
@@ -32644,15 +32559,26 @@ function serviceStatus(label) {
   const lastExit = /^\s*last exit code = (.+)$/m.exec(out)?.[1]?.trim();
   return { installed, loaded: true, running: state === "running", pid: pid ? Number(pid) : void 0, lastExit };
 }
-function installService(opts) {
+async function installService(opts) {
   const label = serviceLabel(opts.home);
   const plist = plistPath(label);
   fs6.mkdirSync(path7.dirname(plist), { recursive: true });
   fs6.mkdirSync(path7.dirname(logPath(opts.home)), { recursive: true, mode: 448 });
   fs6.writeFileSync(plist, renderPlist({ label, launcher: opts.launcher, home: opts.home }), { mode: 420 });
   bootout(label);
-  execFileSync2("launchctl", ["bootstrap", domain2(), plist], { stdio: ["ignore", "ignore", "pipe"] });
-  return { label, plist, log: logPath(opts.home) };
+  for (let i = 0; i < 40 && serviceStatus(label).loaded; i++) await sleep(250);
+  let lastError = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      execFileSync2("launchctl", ["bootstrap", domain2(), plist], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+      return { label, plist, log: logPath(opts.home) };
+    } catch (err) {
+      lastError = String(err.stderr ?? err).trim();
+      if (serviceStatus(label).loaded) return { label, plist, log: logPath(opts.home) };
+      await sleep(1e3);
+    }
+  }
+  throw new Error(`launchctl bootstrap ${label} failed: ${lastError}`);
 }
 function uninstallService(home) {
   const label = serviceLabel(home);
@@ -32662,6 +32588,7 @@ function uninstallService(home) {
   fs6.rmSync(plist, { force: true });
   return was;
 }
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function bootout(label) {
   try {
     execFileSync2("launchctl", ["bootout", `${domain2()}/${label}`], { stdio: "ignore" });
@@ -32692,12 +32619,11 @@ function otherConnectors(except) {
 // src/setup.ts
 import * as fs7 from "node:fs";
 import * as path8 from "node:path";
-init_keychain();
 var SEATALK_APP_STEPS = [
   "Create (or open) a bot app on the SeaTalk Open Platform, https://open.seatalk.io:",
   "1. Basic Info & Credentials: note the App ID. The App Secret goes in later through `orca-seatalk secret set`, never in chat.",
   "2. Enable the Bot capability and set its status to Online.",
-  "3. Event Callback: choose WebSocket delivery. (The portal's Re-verify passes once the connector is running.)",
+  "3. Event Callback: set the delivery method to WebSocket. (The portal's Re-verify passes once the connector is running.)",
   "4. Permissions: Send Message to Bot User; Set Typing Status in Private Chat and in Group Chat; Get Chat History; Get Group Info; Get Joined Group Chat List; Get Thread by Thread ID (private chat and groups); Get Employee Code with Email."
 ].join("\n");
 var Reporter = class {
@@ -32757,9 +32683,6 @@ ${indent(e.say)}
 function indent(s) {
   return s.split("\n").map((l) => `    ${l}`).join("\n");
 }
-function configFileFor(explicit, home) {
-  return path8.resolve(explicit ?? process.env.ORCA_SEATALK_CONFIG ?? path8.join(home, "config.json"));
-}
 function readRawConfig(file2) {
   if (!fs7.existsSync(file2)) return {};
   return JSON.parse(fs7.readFileSync(file2, "utf8"));
@@ -32777,26 +32700,20 @@ function section2(raw, key) {
   return obj;
 }
 function real(v) {
-  return typeof v === "string" && v.trim() && !v.startsWith("YOUR_") && !v.startsWith("ONLY_FOR_") ? v.trim() : void 0;
+  return typeof v === "string" && v.trim() && !v.startsWith("YOUR_") ? v.trim() : void 0;
 }
 function runtimeName() {
   return process.execPath.includes(".app/Contents/MacOS/") ? "Orca's built-in runtime" : `node at ${process.execPath}`;
 }
-function secretSource(appId, seatalk) {
-  if (process.env.SEATALK_APP_SECRET) return "environment";
-  if (real(seatalk.appSecret)) return "config file";
-  if (appId && readSecret(appId)) return "keychain";
-  return null;
-}
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
 async function runSetup(o) {
   const r = new Reporter(o.json);
   const home = defaultDataDir();
-  const file2 = configFileFor(o.configPath, home);
+  const file2 = configFile();
   const launcher = launcherPath();
   const [major = 0, minor = 0] = process.versions.node.split(".").map(Number);
   if (major < 22 || major === 22 && minor < 18) {
-    return r.fail("runtime", "runtime_too_old", `Node ${process.versions.node} is older than 22.18`, "Install Orca (bin/orca-seatalk uses its built-in runtime) or Node 22.18+, then run setup again.");
+    return r.fail("runtime", "runtime_too_old", `Node ${process.versions.node} is older than 22.18`, "Update Orca (bin/orca-seatalk runs on its built-in runtime), then run setup again.");
   }
   r.step("runtime", `orca-seatalk with Node ${process.versions.node} (${runtimeName()})`);
   if (!fs7.existsSync(launcher)) r.warn("runtime", `launcher not found at ${launcher}`, "Run setup through bin/orca-seatalk in the orca-seatalk checkout.");
@@ -32809,9 +32726,10 @@ async function runSetup(o) {
   const seatalk = section2(raw, "seatalk");
   const orcaCfg = section2(raw, "orca");
   const access = section2(raw, "access");
-  for (const [obj, key] of [[seatalk, "appId"], [seatalk, "appSecret"], [seatalk, "signingSecret"]]) {
-    if (obj[key] !== void 0 && !real(obj[key])) delete obj[key];
+  for (const key of ["appId", "appSecret"]) {
+    if (seatalk[key] !== void 0 && !real(seatalk[key])) delete seatalk[key];
   }
+  for (const key of ["mode", "webhook", "signingSecret"]) delete seatalk[key];
   let orca;
   try {
     orca = new OrcaCli(findOrcaBin(real(orcaCfg.bin)));
@@ -32842,7 +32760,6 @@ async function runSetup(o) {
   const appId = o.appId ?? real(seatalk.appId);
   if (appId) {
     seatalk.appId = appId;
-    seatalk.mode ??= "websocket";
     r.step("seatalk-app", `App ID ${appId}`);
   } else {
     r.wait("seatalk-app", "human", SEATALK_APP_STEPS, "Ask for the App ID only (not the secret), then run setup again with --app-id <id>.");
@@ -32861,20 +32778,27 @@ async function runSetup(o) {
       `DMs ${access.dmPolicy}${access.dmPolicy === "allowlist" ? ` [${allowFrom.join(", ")}]` : ""}; groups ${access.groupPolicy}${access.groupPolicy === "allowlist" ? ` [${groups.join(", ")}]` : ""}`
     );
   }
+  if (appId && !real(seatalk.appSecret)) {
+    const legacy = readLegacySecret(appId);
+    if (legacy) {
+      seatalk.appSecret = legacy;
+      writeRawConfig(file2, raw);
+      deleteLegacySecret(appId);
+      r.step("secret", "moved the App Secret from the keychain into the config file");
+    }
+  }
   writeRawConfig(file2, raw);
   r.step("config", file2);
   if (appId) {
-    const source = secretSource(appId, seatalk);
-    if (!source) {
+    if (real(seatalk.appSecret)) {
+      r.step("secret", "in the config file");
+    } else {
       r.wait(
         "secret",
         "human",
-        `The App Secret of SeaTalk app ${appId} is needed (open.seatalk.io > Basic Info & Credentials). Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it, and it goes into the login keychain. Never ask for the secret in chat or read it yourself.`,
+        `The App Secret of SeaTalk app ${appId} is needed (open.seatalk.io > Basic Info & Credentials). Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it, and it is saved in ${file2} (mode 600). Never ask for the secret in chat or read it yourself.`,
         "Run setup again once the dialog is done."
       );
-    } else {
-      r.step("secret", `from the ${source}`);
-      if (source === "config file") r.warn("secret", "the App Secret is stored in the config file", `Run \`${launcher} secret set\` to move it into the keychain.`);
     }
   }
   if (r.waiting.length > 0) {
@@ -32883,7 +32807,7 @@ async function runSetup(o) {
   }
   let cfg;
   try {
-    cfg = loadConfig(o.configPath);
+    cfg = loadConfig();
     await new SeaTalkClient(cfg.seatalk.appId, cfg.seatalk.appSecret).getAccessToken();
     r.step("seatalk-credentials", "token issued");
   } catch (err) {
@@ -32914,14 +32838,14 @@ async function runSetup(o) {
         } catch {
         }
       }
-      for (let i = 0; i < 20 && otherConnectors(current.pid ? [current.pid] : []).length > 0; i++) await sleep(250);
+      for (let i = 0; i < 20 && otherConnectors(current.pid ? [current.pid] : []).length > 0; i++) await sleep2(250);
       r.step("service", `stopped ${others.length} connector(s) running outside the service`);
     }
     try {
-      const installed = installService({ home, launcher });
+      const installed = await installService({ home, launcher });
       let st = serviceStatus(label);
       for (let i = 0; i < 40 && !st.running; i++) {
-        await sleep(250);
+        await sleep2(250);
         st = serviceStatus(label);
       }
       const registered = await waitForLog(installed.log, /"msg":"registered"/, 2e4);
@@ -32934,15 +32858,11 @@ async function runSetup(o) {
       return r.fail("service", "service_failed", errorText(err), `Check ~/Library/LaunchAgents and ${logPath(home)}.`);
     }
   }
-  if (!o.tools) {
-    r.skip("tools", "--no-tools");
-  } else {
-    try {
-      r.step("tools", await ensureBotTool(orca, botName ?? cfg.orca.bot, launcher));
-      if (/\s/.test(launcher)) r.warn("tools", "the checkout path contains spaces, which the tool command may not survive", "Move the checkout to a path without spaces (for example ~/.orca-seatalk/app) and run setup again.");
-    } catch (err) {
-      return r.fail("tools", "tools_failed", errorText(err), `Add it by hand: orca bot tools add "${launcher} mcp" --name seatalk --bot "${cfg.orca.bot}"`);
-    }
+  try {
+    r.step("tools", await ensureBotTool(orca, botName ?? cfg.orca.bot, launcher));
+    if (/\s/.test(launcher)) r.warn("tools", "the checkout path contains spaces, which the tool command may not survive", "Move the checkout to a path without spaces (for example ~/.orca-seatalk/app) and run setup again.");
+  } catch (err) {
+    return r.fail("tools", "tools_failed", errorText(err), `Add it by hand: orca bot tools add "${launcher} mcp" --name seatalk --bot "${cfg.orca.bot}"`);
   }
   r.emit({ event: "result", ok: true, detail: `connected to bot "${botName}"; message the SeaTalk bot from an allowed account to try it` });
   return 0;
@@ -32970,14 +32890,14 @@ async function waitForLog(file2, pattern, timeoutMs) {
       if (pattern.test(buf.toString("utf8"))) return true;
     } catch {
     }
-    await sleep(500);
+    await sleep2(500);
   }
   return false;
 }
 async function runUninstall(o) {
   const r = new Reporter(o.json);
   const home = defaultDataDir();
-  const file2 = configFileFor(o.configPath, home);
+  const file2 = configFile();
   let raw = {};
   try {
     raw = readRawConfig(file2);
@@ -33005,10 +32925,7 @@ async function runUninstall(o) {
   }
   if (o.purge) {
     const appId = real(seatalk.appId);
-    if (appId) {
-      const { deleteSecret: deleteSecret2 } = await Promise.resolve().then(() => (init_keychain(), keychain_exports));
-      r.step("secret", deleteSecret2(appId) ? "removed the App Secret from the keychain" : "no keychain item");
-    }
+    if (appId && deleteLegacySecret(appId)) r.step("secret", "removed an old App Secret from the keychain");
     const checkout = path8.resolve(launcherPath(), "..", "..");
     let kept = "";
     for (const entry of fs7.existsSync(home) ? fs7.readdirSync(home) : []) {
@@ -33022,7 +32939,7 @@ async function runUninstall(o) {
     if (!kept) fs7.rmSync(home, { recursive: true, force: true });
     r.step("data", `deleted ${home}${kept}`);
   } else {
-    r.skip("data", `kept ${home} (config, chat map, media); --purge deletes it and the keychain item`);
+    r.skip("data", `kept ${home} (config, chat map, media); --purge deletes it`);
   }
   r.emit({ event: "result", ok: true, detail: "uninstalled; the checkout itself is untouched" });
   return 0;
@@ -33044,33 +32961,30 @@ async function runDoctor(o) {
   };
   const launcher = launcherPath();
   const home = defaultDataDir();
-  const file2 = configFileFor(o.configPath, home);
   add({ name: "version", status: "info", detail: `orca-seatalk ${VERSION}, Node ${process.versions.node} (${runtimeName()}), launcher ${launcher}` });
   let cfg = null;
   try {
-    cfg = loadConfig(o.configPath);
+    cfg = loadConfig();
     const mode = cfg.configPath ? fs8.statSync(cfg.configPath).mode & 511 : 384;
     add({
       name: "config",
       status: mode & 63 ? "warn" : "ok",
-      detail: `${cfg.configPath ?? "(environment only)"}${mode & 63 ? `, readable by others (${mode.toString(8)})` : ""}`,
+      detail: `${cfg.configPath}, App Secret included${mode & 63 ? `, readable by others (${mode.toString(8)})` : ""}`,
       fix: mode & 63 ? `chmod 600 ${cfg.configPath}` : void 0
     });
   } catch (err) {
-    add({ name: "config", status: "fail", detail: errorText(err), fix: `Run \`${launcher} setup\`.` });
-  }
-  let raw = {};
-  try {
-    raw = readRawConfig(file2);
-  } catch {
-  }
-  const source = secretSource(cfg?.seatalk.appId, section2(raw, "seatalk"));
-  if (source) {
+    let seatalk = {};
+    try {
+      seatalk = section2(readRawConfig(configFile()), "seatalk");
+    } catch {
+    }
+    const appId = real(seatalk.appId);
+    const legacy = appId && !real(seatalk.appSecret) ? readLegacySecret(appId) : null;
     add({
-      name: "secret",
-      status: source === "config file" ? "warn" : "ok",
-      detail: `from the ${source}`,
-      fix: source === "config file" ? `Run \`${launcher} secret set\` to move it into the keychain.` : void 0
+      name: "config",
+      status: "fail",
+      detail: errorText(err),
+      fix: legacy ? `The App Secret is still in the keychain from an older version: run \`${launcher} setup\` to move it into the config file.` : `Run \`${launcher} setup\`.`
     });
   }
   if (cfg) {
@@ -33512,8 +33426,8 @@ function getErrorMap2() {
 
 // node_modules/zod/v3/helpers/parseUtil.js
 var makeIssue = (params) => {
-  const { data, path: path11, errorMaps, issueData } = params;
-  const fullPath = [...path11, ...issueData.path || []];
+  const { data, path: path10, errorMaps, issueData } = params;
+  const fullPath = [...path10, ...issueData.path || []];
   const fullIssue = {
     ...issueData,
     path: fullPath
@@ -33628,11 +33542,11 @@ var errorUtil;
 
 // node_modules/zod/v3/types.js
 var ParseInputLazyPath = class {
-  constructor(parent, value, path11, key) {
+  constructor(parent, value, path10, key) {
     this._cachedPath = [];
     this.parent = parent;
     this.data = value;
-    this._path = path11;
+    this._path = path10;
     this._key = key;
   }
   get path() {
@@ -37183,11 +37097,11 @@ function normalizeObjectSchema(schema) {
   }
   return void 0;
 }
-function getDotPath(path11) {
-  if (path11.length === 0) {
+function getDotPath(path10) {
+  if (path10.length === 0) {
     return "object root";
   }
-  return path11.reduce((acc, seg, index) => {
+  return path10.reduce((acc, seg, index) => {
     if (index === 0) {
       return String(seg);
     }
@@ -39713,7 +39627,7 @@ function parseObjectDef(def, refs) {
     type: "object",
     properties: {}
   };
-  const required2 = [];
+  const required3 = [];
   const shape = def.shape();
   for (const propName in shape) {
     let propDef = shape[propName];
@@ -39740,11 +39654,11 @@ function parseObjectDef(def, refs) {
     }
     result.properties[propName] = parsedDef;
     if (!propOptional) {
-      required2.push(propName);
+      required3.push(propName);
     }
   }
-  if (required2.length) {
-    result.required = required2;
+  if (required3.length) {
+    result.required = required3;
   }
   const additionalProperties = decideAdditionalProperties(def, refs);
   if (additionalProperties !== void 0) {
@@ -43021,87 +42935,8 @@ async function runMcpServer(cfg, client) {
   logger("mcp").info("SeaTalk MCP server ready", { appId: cfg.seatalk.appId });
 }
 
-// src/seatalk/webhook-gateway.ts
-import * as crypto2 from "node:crypto";
-import * as http from "node:http";
-var MAX_BODY_BYTES = 1024 * 1024;
-function verifySeaTalkSignature(rawBody, signingSecret, signature) {
-  const expected = crypto2.createHash("sha256").update(Buffer.concat([rawBody, Buffer.from(signingSecret, "latin1")])).digest();
-  const given = Buffer.from(signature, "hex");
-  return given.length === expected.length && crypto2.timingSafeEqual(given, expected);
-}
-var TooLarge = class extends Error {
-};
-function readBody(req) {
-  return new Promise((resolve3, reject) => {
-    const chunks = [];
-    let size = 0;
-    req.on("data", (chunk) => {
-      size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
-        req.destroy(new TooLarge("body too large"));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    req.on("end", () => resolve3(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-async function runWebhookGateway(opts) {
-  const log = logger("webhook");
-  const server = http.createServer(async (req, res) => {
-    const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-    if (req.method === "GET" && pathname === "/healthz") {
-      res.writeHead(200).end("ok");
-      return;
-    }
-    if (req.method !== "POST" || pathname !== opts.path) {
-      res.writeHead(404).end("Not Found");
-      return;
-    }
-    try {
-      const raw = await readBody(req);
-      const signature = req.headers.signature;
-      if (typeof signature !== "string" || !verifySeaTalkSignature(raw, opts.signingSecret, signature)) {
-        log.warn("signature verification failed");
-        res.writeHead(403).end("Forbidden");
-        return;
-      }
-      const body = JSON.parse(raw.toString("utf8"));
-      if (body.event_type === "event_verification") {
-        const challenge = body.event?.seatalk_challenge;
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ seatalk_challenge: challenge }));
-        log.info("callback URL verified");
-        return;
-      }
-      res.writeHead(200).end("OK");
-      opts.onEvent(body);
-    } catch (err) {
-      log.error("callback failed", { err: errorText(err) });
-      if (!res.headersSent) {
-        res.writeHead(err instanceof TooLarge ? 413 : 400).end();
-      }
-    }
-  });
-  await new Promise((resolve3, reject) => {
-    server.once("error", reject);
-    server.listen(opts.port, opts.host, () => {
-      server.off("error", reject);
-      log.info("listening", { host: opts.host, port: opts.port, path: opts.path });
-      resolve3();
-    });
-  });
-  await new Promise((resolve3) => {
-    const stop = () => server.close(() => resolve3());
-    if (opts.signal.aborted) stop();
-    else opts.signal.addEventListener("abort", stop, { once: true });
-  });
-}
-
 // src/seatalk/ws-gateway.ts
-import * as crypto3 from "node:crypto";
+import * as crypto2 from "node:crypto";
 
 // node_modules/ws/wrapper.mjs
 var import_stream2 = __toESM(require_stream(), 1);
@@ -43124,7 +42959,7 @@ var STALE_TIMEOUT_MS = 75e3;
 var MAX_PAYLOAD_BYTES = 1024 * 1024;
 var SeaTalkRegisterRejected = class extends Error {
 };
-function sleep2(ms, signal) {
+function sleep3(ms, signal) {
   return new Promise((resolve3) => {
     const timer = setTimeout(done, ms);
     function done() {
@@ -43172,7 +43007,7 @@ async function runWebSocketGateway(opts) {
       };
       const send = (env) => {
         if (ws.readyState !== wrapper_default.OPEN) return;
-        const rid = crypto3.randomBytes(16).toString("hex");
+        const rid = crypto2.randomBytes(16).toString("hex");
         ws.send(JSON.stringify({ ...env, header: { rid, ...env.header } }));
       };
       ws.on("upgrade", (res) => res.socket.setKeepAlive(true, 6e4));
@@ -43247,30 +43082,34 @@ async function runWebSocketGateway(opts) {
     if (opts.signal.aborted) break;
     if (outcome === "kicked") backoff = MAX_BACKOFF_MS;
     log.info("reconnecting", { backoffMs: backoff });
-    await sleep2(backoff, opts.signal);
+    await sleep3(backoff, opts.signal);
     backoff = Math.min(backoff * 2, MAX_BACKOFF_MS);
   }
 }
 
 // src/secret.ts
 import { execFileSync as execFileSync3 } from "node:child_process";
-init_keychain();
 async function runSecret(action, o) {
-  const file2 = configFileFor(o.configPath, defaultDataDir());
+  const file2 = configFile();
   const raw = readRawConfig(file2);
   const seatalk = section2(raw, "seatalk");
-  const appId = o.appId ?? real(seatalk.appId);
+  const appId = real(seatalk.appId);
   if (!appId) {
-    console.error("No SeaTalk App ID yet: run `orca-seatalk setup --app-id <id>` first (or pass --app-id).");
+    console.error("No SeaTalk App ID yet: run `orca-seatalk setup --app-id <id>` first.");
     return 1;
   }
   switch (action) {
     case "status":
-      console.log(readSecret(appId) ? `The keychain has the App Secret of app ${appId}.` : `The keychain has no App Secret for app ${appId}.`);
-      if (real(seatalk.appSecret)) console.log(`The config file ${file2} also holds one; \`secret set\` moves it into the keychain.`);
+      console.log(real(seatalk.appSecret) ? `${file2} has the App Secret of app ${appId}.` : `${file2} has no App Secret for app ${appId}.`);
       return 0;
     case "delete":
-      console.log(deleteSecret(appId) ? `Removed the App Secret of app ${appId} from the keychain.` : `The keychain had no App Secret for app ${appId}.`);
+      if (seatalk.appSecret === void 0) {
+        console.log(`${file2} had no App Secret.`);
+      } else {
+        delete seatalk.appSecret;
+        writeRawConfig(file2, raw);
+        console.log(`Removed the App Secret from ${file2}.`);
+      }
       return 0;
     case "set": {
       let secret;
@@ -43291,24 +43130,20 @@ async function runSecret(action, o) {
         console.error(`No secret saved: SeaTalk refused it for app ${appId} (${errorText(err)}). Check the App ID and the secret.`);
         return 1;
       }
-      writeSecret(appId, secret);
-      if (seatalk.appSecret !== void 0) {
-        delete seatalk.appSecret;
-        writeRawConfig(file2, raw);
-        console.log(`Saved the App Secret of app ${appId} to the keychain, checked it with SeaTalk, and removed the copy from ${file2}.`);
-      } else {
-        console.log(`Saved the App Secret of app ${appId} to the keychain and checked it with SeaTalk.`);
-      }
+      seatalk.appSecret = secret;
+      writeRawConfig(file2, raw);
+      deleteLegacySecret(appId);
+      console.log(`Checked the App Secret of app ${appId} with SeaTalk and saved it to ${file2} (mode 600).`);
       return 0;
     }
     default:
-      console.error("Usage: orca-seatalk secret set [--stdin] | status | delete  [--app-id <id>]");
+      console.error("Usage: orca-seatalk secret set [--stdin] | status | delete");
       return 2;
   }
 }
 function askWithDialog(appId) {
   if (process.platform !== "darwin") throw new Error("no terminal to ask in; pipe the secret with --stdin");
-  const prompt = `Paste the App Secret of SeaTalk app ${appId.replace(/["\\]/g, "")} (open.seatalk.io > Basic Info & Credentials). It is stored in your login keychain.`;
+  const prompt = `Paste the App Secret of SeaTalk app ${appId.replace(/["\\]/g, "")} (open.seatalk.io > Basic Info & Credentials). It is saved in ${configFile().replace(/["\\]/g, "")}, readable only by you.`;
   try {
     return execFileSync3(
       "osascript",
@@ -43366,19 +43201,18 @@ var HELP = `orca-seatalk ${VERSION}: connect an Orca bot to a SeaTalk bot app
 
 Install and configure (AI agents: follow INSTALL.md):
   orca-seatalk setup [--bot <name>] [--app-id <id>] [--allow <email>]... [--json]
-                                  Configure, store nothing secret in files, run as a launchd
-                                  service and give the bot its SeaTalk tools. Safe to run again;
-                                  exits 0 done, 3 waiting on someone, 1 on an error.
-      --no-service                Do not install the launchd service
-      --no-tools                  Do not add the seatalk tool to the bot
+                                  Configure, run as a launchd service and give the bot its
+                                  SeaTalk tools. Safe to run again; exits 0 done, 3 waiting on
+                                  someone, 1 on an error.
       --replace-running           Stop a connector already running outside the service
+      --no-service                Do not install the launchd service (for testing)
   orca-seatalk secret set [--stdin] | status | delete
-                                  The App Secret in the login keychain (set asks in a hidden
+                                  The App Secret in the config file (set asks in a hidden
                                   prompt, or a dialog when there is no terminal)
-  orca-seatalk doctor [--json]    Check everything, read-only (probe is the same)
+  orca-seatalk doctor [--json]    Check everything, read-only
   orca-seatalk uninstall [--purge]
                                   Remove the service and the bot's tool; --purge also deletes
-                                  the data dir and the keychain item
+                                  ~/.orca-seatalk (except the checkout)
 
 Run:
   orca-seatalk start              Run the connector in the foreground
@@ -43386,18 +43220,14 @@ Run:
   orca-seatalk sessions           List SeaTalk conversations and their bot chats
   orca-seatalk sessions reset <key> | --all
                                   Forget a conversation's chat; its next message starts a new one
-  orca-seatalk init               Write a config template to ${path10.join(defaultDataDir(), "config.json")}
   orca-seatalk version
 
-Options:
-  --config <path>                 Config file (default: $ORCA_SEATALK_CONFIG or ~/.orca-seatalk/config.json)
-
-Environment:
-  SEATALK_APP_ID, SEATALK_APP_SECRET, SEATALK_SIGNING_SECRET, ORCA_SEATALK_BOT, ORCA_BIN,
-  ORCA_SEATALK_HOME (data dir), ORCA_SEATALK_LOG_LEVEL (debug|info|warn|error)
+Config: ~/.orca-seatalk/config.json (mode 600), App Secret included.
+Environment: ORCA_BIN (the orca CLI), ORCA_SEATALK_HOME (instead of ~/.orca-seatalk),
+  ORCA_SEATALK_LOG_LEVEL (debug|info|warn|error)
 `;
 function parseArgs(argv) {
-  const args = { command: [], all: false, json: false, allow: [], noService: false, noTools: false, replaceRunning: false, purge: false, stdin: false };
+  const args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, purge: false, stdin: false };
   const value = (i, flag) => {
     const v = argv[i];
     if (v === void 0 || v.startsWith("--")) throw new Error(`${flag} needs a value`);
@@ -43409,9 +43239,6 @@ function parseArgs(argv) {
     const [flag, inline] = a.startsWith("--") && eq > 0 ? [a.slice(0, eq), a.slice(eq + 1)] : [a, void 0];
     const take = () => inline ?? value(++i, flag);
     switch (flag) {
-      case "--config":
-        args.config = take();
-        break;
       case "--bot":
         args.bot = take();
         break;
@@ -43429,9 +43256,6 @@ function parseArgs(argv) {
         break;
       case "--no-service":
         args.noService = true;
-        break;
-      case "--no-tools":
-        args.noTools = true;
         break;
       case "--replace-running":
         args.replaceRunning = true;
@@ -43484,40 +43308,18 @@ async function start(cfg) {
   process.once("SIGINT", () => stop("SIGINT"));
   process.once("SIGTERM", () => stop("SIGTERM"));
   log.info("starting", {
-    mode: cfg.seatalk.mode,
     bot: bot.name,
     agent: bot.agent,
     sessions: cfg.orca.sessions,
     orca: orca.bin,
     appVersion: status.runtime?.appVersion
   });
-  if (cfg.seatalk.mode === "webhook") {
-    await runWebhookGateway({
-      ...cfg.seatalk.webhook,
-      signingSecret: cfg.seatalk.signingSecret ?? "",
-      onEvent: bridge.handleEvent,
-      signal: controller.signal
-    });
-  } else {
-    await runWebSocketGateway({
-      appId: cfg.seatalk.appId,
-      appSecret: cfg.seatalk.appSecret,
-      onEvent: bridge.handleEvent,
-      signal: controller.signal
-    });
-  }
-}
-function init() {
-  const dir = defaultDataDir();
-  const file2 = path10.join(dir, "config.json");
-  if (fs9.existsSync(file2)) {
-    console.log(`${file2} already exists; edit it instead.`);
-    return;
-  }
-  fs9.mkdirSync(dir, { recursive: true, mode: 448 });
-  fs9.writeFileSync(file2, `${JSON.stringify(CONFIG_TEMPLATE, null, 2)}
-`, { mode: 384 });
-  console.log(`Wrote ${file2}. \`orca-seatalk setup\` fills it in for you; to edit by hand, set the App ID, the bot and allowFrom, then run \`orca-seatalk secret set\` and \`orca-seatalk doctor\`.`);
+  await runWebSocketGateway({
+    appId: cfg.seatalk.appId,
+    appSecret: cfg.seatalk.appSecret,
+    onEvent: bridge.handleEvent,
+    signal: controller.signal
+  });
 }
 async function sessionsCommand(cfg, args, all) {
   const store = new SessionStore(cfg.dataDir);
@@ -43541,44 +43343,37 @@ async function sessionsCommand(cfg, args, all) {
 }
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const { config: config2 } = args;
   const [cmd = "help", ...rest] = args.command;
   switch (cmd) {
     case "start":
-      await start(loadConfig(config2));
+      await start(loadConfig());
       return;
     case "mcp": {
-      const cfg = loadConfig(config2);
+      const cfg = loadConfig();
       await runMcpServer(cfg, new SeaTalkClient(cfg.seatalk.appId, cfg.seatalk.appSecret));
       return;
     }
     case "setup":
       process.exitCode = await runSetup({
-        configPath: config2,
         bot: args.bot,
         appId: args.appId,
         allow: args.allow,
         service: !args.noService,
-        tools: !args.noTools,
         replaceRunning: args.replaceRunning,
         json: args.json
       });
       return;
     case "secret":
-      process.exitCode = await runSecret(rest[0], { configPath: config2, appId: args.appId, stdin: args.stdin });
+      process.exitCode = await runSecret(rest[0], { stdin: args.stdin });
       return;
     case "doctor":
-    case "probe":
-      process.exitCode = await runDoctor({ configPath: config2, json: args.json });
+      process.exitCode = await runDoctor({ json: args.json });
       return;
     case "uninstall":
-      process.exitCode = await runUninstall({ configPath: config2, purge: args.purge, json: args.json });
-      return;
-    case "init":
-      init();
+      process.exitCode = await runUninstall({ purge: args.purge, json: args.json });
       return;
     case "sessions":
-      await sessionsCommand(loadConfig(config2), rest, args.all);
+      await sessionsCommand(loadConfig(), rest, args.all);
       return;
     case "version":
       console.log(VERSION);

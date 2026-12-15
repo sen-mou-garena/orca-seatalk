@@ -1,17 +1,18 @@
 import * as fs from "node:fs";
-import { defaultDataDir, loadConfig, type Config } from "./config.ts";
+import { configFile, defaultDataDir, loadConfig, type Config } from "./config.ts";
+import { readLegacySecret } from "./keychain.ts";
 import { errorText } from "./log.ts";
 import { resolveBot } from "./orca/bot-sessions.ts";
 import { findOrcaBin, OrcaCli } from "./orca/orca-cli.ts";
 import { SeaTalkClient } from "./seatalk/client.ts";
 import { launcherPath, logPath, otherConnectors, serviceLabel, serviceStatus } from "./service.ts";
-import { configFileFor, readRawConfig, real, runtimeName, secretSource, section } from "./setup.ts";
+import { readRawConfig, real, runtimeName, section } from "./setup.ts";
 import { VERSION } from "./version.ts";
 
 type Check = { name: string; status: "ok" | "warn" | "fail" | "info"; detail: string; fix?: string };
 
 /** Checks everything the connector needs, read-only. Exit code 1 when something fails. */
-export async function runDoctor(o: { configPath?: string; json: boolean; service?: boolean }): Promise<number> {
+export async function runDoctor(o: { json: boolean; service?: boolean }): Promise<number> {
   const checks: Check[] = [];
   const add = (c: Check) => {
     checks.push(c);
@@ -22,35 +23,31 @@ export async function runDoctor(o: { configPath?: string; json: boolean; service
   };
   const launcher = launcherPath();
   const home = defaultDataDir();
-  const file = configFileFor(o.configPath, home);
 
   add({ name: "version", status: "info", detail: `orca-seatalk ${VERSION}, Node ${process.versions.node} (${runtimeName()}), launcher ${launcher}` });
 
   let cfg: Config | null = null;
   try {
-    cfg = loadConfig(o.configPath);
+    cfg = loadConfig();
     const mode = cfg.configPath ? fs.statSync(cfg.configPath).mode & 0o777 : 0o600;
     add({
       name: "config",
       status: mode & 0o077 ? "warn" : "ok",
-      detail: `${cfg.configPath ?? "(environment only)"}${mode & 0o077 ? `, readable by others (${mode.toString(8)})` : ""}`,
+      detail: `${cfg.configPath}, App Secret included${mode & 0o077 ? `, readable by others (${mode.toString(8)})` : ""}`,
       fix: mode & 0o077 ? `chmod 600 ${cfg.configPath}` : undefined,
     });
   } catch (err) {
-    add({ name: "config", status: "fail", detail: errorText(err), fix: `Run \`${launcher} setup\`.` });
-  }
-
-  let raw: Record<string, unknown> = {};
-  try {
-    raw = readRawConfig(file);
-  } catch {}
-  const source = secretSource(cfg?.seatalk.appId, section(raw, "seatalk"));
-  if (source) {
+    let seatalk: Record<string, unknown> = {};
+    try {
+      seatalk = section(readRawConfig(configFile()), "seatalk");
+    } catch {}
+    const appId = real(seatalk.appId);
+    const legacy = appId && !real(seatalk.appSecret) ? readLegacySecret(appId) : null;
     add({
-      name: "secret",
-      status: source === "config file" ? "warn" : "ok",
-      detail: `from the ${source}`,
-      fix: source === "config file" ? `Run \`${launcher} secret set\` to move it into the keychain.` : undefined,
+      name: "config",
+      status: "fail",
+      detail: errorText(err),
+      fix: legacy ? `The App Secret is still in the keychain from an older version: run \`${launcher} setup\` to move it into the config file.` : `Run \`${launcher} setup\`.`,
     });
   }
 

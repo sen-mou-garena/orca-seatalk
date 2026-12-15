@@ -5,7 +5,7 @@
 A SeaTalk connector for [Orca](https://orca.dev) bots. People message your SeaTalk bot app (DM, group @mention, or thread) and an Orca bot on your computer answers. This project is modeled on [openclaw-seatalk](https://github.com/lf4096/openclaw-seatalk).
 
 ```
-SeaTalk ──(WebSocket or webhook)──▶ orca-seatalk ──(orca CLI)──▶ Orca bot chat (codex / claude …)
+SeaTalk ──(WebSocket)──▶ orca-seatalk ──(orca CLI)──▶ Orca bot chat (codex / claude …)
    ▲                                   │   one bot chat per DM / group / thread
    └──────────── final reply ◀─────────┘
                                    orca-seatalk mcp ◀── seatalk_* tools the bot can call
@@ -28,7 +28,7 @@ Orca treats any chat in a bot's home folder as one of that bot's chats. These ch
 ## Features
 
 - **DMs, group @mentions and threads.** Each DM, group or thread gets its own bot chat by default, and the chat persists across restarts. In a group thread, only messages that @mention the bot reach it (`behavior.threadRequireMention`), and they bring along what the thread said since the bot's last reply (`behavior.threadContext`).
-- **No public URL needed.** The default WebSocket mode connects out to SeaTalk. Webhook mode, with signature verification, is also available.
+- **No public URL needed.** The connector opens a WebSocket out to SeaTalk; that is the only delivery mode it supports.
 - **Rich inbound content.** Images, files and videos are downloaded to `~/.orca-seatalk/media/` and handed to the bot as file paths. Quoted messages and forwarded chat history are resolved into the prompt as reference context.
 - **Streaming replies.** The answer appears as a SeaTalk [streaming message](https://open.seatalk.io/docs/send-streaming-message). It shows the bot's progress (`⏳ running shell…`, and text as it is written), read from Orca every second, then settles on the final answer. Older SeaTalk clients (before 3.67) see only the final message. If SeaTalk refuses the stream, the reply goes out as ordinary messages.
 - **Replies.** The final message is Markdown. In a group, the reply quotes the message it answers. Anything over 4000 characters continues in ordinary messages, split without breaking code blocks. The bot can answer `NO_REPLY` to stay silent.
@@ -40,11 +40,11 @@ Orca treats any chat in a bot's home folder as one of that bot's chats. These ch
 ## Prerequisites
 
 1. **Orca** is installed and running on this computer, and has at least one bot (`orca bot list`). The bot's agent must support Orca chats; Codex and Claude do.
-2. **Nothing else to install.** `bin/orca-seatalk` runs the prebuilt `dist/orca-seatalk.mjs` on Orca's built-in runtime (or Node.js 22.18+ if Orca.app is not in /Applications).
+2. **Nothing else to install.** `bin/orca-seatalk` runs the prebuilt `dist/orca-seatalk.mjs` on Orca's built-in runtime; Orca.app must be in /Applications or ~/Applications.
 3. **A SeaTalk bot app** on the [SeaTalk Open Platform](https://open.seatalk.io/):
-   - Note the **App ID** and **App Secret** from Basic Info & Credentials. The secret goes into the macOS keychain through `orca-seatalk secret set`, not into a file.
+   - Note the **App ID** and **App Secret** from Basic Info & Credentials. The secret goes in through `orca-seatalk secret set`, never through chat.
    - Enable the Bot capability and set its status to **Online**.
-   - In Event Callback, choose **WebSocket** delivery (recommended). The connector must be running before the portal's "Re-verify" passes. For webhook delivery instead, set the callback URL to `https://<host>:<port>/callback` and copy the **Signing Secret**.
+   - In Event Callback, set the delivery method to **WebSocket**. The connector must be running before the portal's "Re-verify" passes.
    - Enable these permissions:
      - Send Message to Bot User
      - Set Typing Status in Private Chat / in Group Chat
@@ -59,7 +59,7 @@ Easiest: give your coding agent (Codex, Claude Code, …) this repository's URL 
 ```bash
 git clone <this repo> ~/.orca-seatalk/app
 ~/.orca-seatalk/app/bin/orca-seatalk setup --bot "<bot name>" --app-id <app id> --allow you@example.com
-~/.orca-seatalk/app/bin/orca-seatalk secret set     # asks for the App Secret, stores it in the keychain
+~/.orca-seatalk/app/bin/orca-seatalk secret set     # asks for the App Secret, saves it in the config file
 ~/.orca-seatalk/app/bin/orca-seatalk setup          # finishes: starts the service, adds the bot's tools
 ~/.orca-seatalk/app/bin/orca-seatalk doctor         # checks everything
 ```
@@ -70,12 +70,10 @@ git clone <this repo> ~/.orca-seatalk/app
 
 `setup` covers the usual settings. For the rest, edit `~/.orca-seatalk/config.json` and run `setup` again to restart the service.
 
-The App Secret is read from the environment (`SEATALK_APP_SECRET`), the config file, or the login keychain (`orca-seatalk secret set`), in that order. `SEATALK_APP_ID` and `SEATALK_SIGNING_SECRET` can come from the environment too. `ORCA_SEATALK_BOT` and `ORCA_BIN` override `orca.bot` and `orca.bin`. See [`config.example.json`](config.example.json) for every option.
+Everything, App Secret included, lives in that one file (mode 0600); `orca-seatalk secret set` writes the secret there after SeaTalk accepts it. See [`config.example.json`](config.example.json) for every option.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `seatalk.mode` | `websocket` | `websocket` (outbound, no public URL) or `webhook` |
-| `seatalk.webhook.{host,port,path}` | `0.0.0.0`, `8080`, `/callback` | Webhook listener. `GET /healthz` returns `ok` |
 | `orca.bot` | (required) | Bot name or id, as shown by `orca bot list` |
 | `orca.sessions` | `per-conversation` | `per-conversation`: one bot chat per DM, group or thread. `home`: everything goes to the bot's Home Chat |
 | `orca.turnTimeoutSec` | `1800` | How long to wait for one bot turn |
@@ -128,8 +126,8 @@ The Orca bot runs **on your computer with your agent's permissions**. Anyone all
 - tells the bot in every new chat that SeaTalk askers are not its owner, and that it should not reveal secrets or take destructive actions on their word.
 - marks quoted and forwarded content as reference-only.
 - downloads media only over https from `seatalk.mediaAllowHosts`, and stores it with mode 0600.
-- keeps the App Secret in the login keychain, and the config file at mode 0600.
-- verifies webhook signatures (sha256 of body + signing secret), and authenticates WebSocket mode at registration.
+- keeps the App Secret only in `~/.orca-seatalk/config.json`, at mode 0600.
+- authenticates its WebSocket to SeaTalk with the app's credentials when it registers.
 
 Orca's own approval prompts still apply. If the bot needs permission, the SeaTalk asker is told it is waiting on the owner.
 
@@ -138,7 +136,7 @@ Orca's own approval prompts still apply. If the bot needs permission, the SeaTal
 - Progress is streamed by reading the Orca chat about once a second, not token by token, because the `orca` CLI has no token stream.
 - No interactive cards or pairing flow. Access is configured by allow-lists.
 - One SeaTalk app per process. Run several processes, each with its own `ORCA_SEATALK_HOME`, for several apps or bots.
-- Relay mode is not included. WebSocket mode covers the "no public URL" case.
+- WebSocket delivery only: no webhook or relay mode.
 
 ## Development
 

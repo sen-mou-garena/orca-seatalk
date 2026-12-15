@@ -1,31 +1,37 @@
 import { execFileSync } from "node:child_process";
-import { defaultDataDir } from "./config.ts";
-import { deleteSecret, readSecret, writeSecret } from "./keychain.ts";
+import { configFile } from "./config.ts";
+import { deleteLegacySecret } from "./keychain.ts";
 import { errorText } from "./log.ts";
 import { SeaTalkClient } from "./seatalk/client.ts";
-import { configFileFor, readRawConfig, real, section, writeRawConfig } from "./setup.ts";
+import { readRawConfig, real, section, writeRawConfig } from "./setup.ts";
 
-export type SecretOptions = { configPath?: string; appId?: string; stdin: boolean };
+export type SecretOptions = { stdin: boolean };
 
-/** `secret set | status | delete`: the App Secret in the login keychain, keyed by app id. `set`
- *  never shows the secret: it reads a hidden terminal prompt, a macOS dialog when there is no
- *  terminal (an agent can run it and the user types into the dialog), or stdin with --stdin. */
+/** `secret set | status | delete`: the App Secret in the config file (mode 600). `set` never shows
+ *  the secret: it reads a hidden terminal prompt, a macOS dialog when there is no terminal (an agent
+ *  can run it and the user types into the dialog), or stdin with --stdin; and it saves only a secret
+ *  SeaTalk accepts. */
 export async function runSecret(action: string | undefined, o: SecretOptions): Promise<number> {
-  const file = configFileFor(o.configPath, defaultDataDir());
+  const file = configFile();
   const raw = readRawConfig(file);
   const seatalk = section(raw, "seatalk");
-  const appId = o.appId ?? real(seatalk.appId);
+  const appId = real(seatalk.appId);
   if (!appId) {
-    console.error("No SeaTalk App ID yet: run `orca-seatalk setup --app-id <id>` first (or pass --app-id).");
+    console.error("No SeaTalk App ID yet: run `orca-seatalk setup --app-id <id>` first.");
     return 1;
   }
   switch (action) {
     case "status":
-      console.log(readSecret(appId) ? `The keychain has the App Secret of app ${appId}.` : `The keychain has no App Secret for app ${appId}.`);
-      if (real(seatalk.appSecret)) console.log(`The config file ${file} also holds one; \`secret set\` moves it into the keychain.`);
+      console.log(real(seatalk.appSecret) ? `${file} has the App Secret of app ${appId}.` : `${file} has no App Secret for app ${appId}.`);
       return 0;
     case "delete":
-      console.log(deleteSecret(appId) ? `Removed the App Secret of app ${appId} from the keychain.` : `The keychain had no App Secret for app ${appId}.`);
+      if (seatalk.appSecret === undefined) {
+        console.log(`${file} had no App Secret.`);
+      } else {
+        delete seatalk.appSecret;
+        writeRawConfig(file, raw);
+        console.log(`Removed the App Secret from ${file}.`);
+      }
       return 0;
     case "set": {
       let secret: string;
@@ -46,25 +52,21 @@ export async function runSecret(action: string | undefined, o: SecretOptions): P
         console.error(`No secret saved: SeaTalk refused it for app ${appId} (${errorText(err)}). Check the App ID and the secret.`);
         return 1;
       }
-      writeSecret(appId, secret);
-      if (seatalk.appSecret !== undefined) {
-        delete seatalk.appSecret;
-        writeRawConfig(file, raw);
-        console.log(`Saved the App Secret of app ${appId} to the keychain, checked it with SeaTalk, and removed the copy from ${file}.`);
-      } else {
-        console.log(`Saved the App Secret of app ${appId} to the keychain and checked it with SeaTalk.`);
-      }
+      seatalk.appSecret = secret;
+      writeRawConfig(file, raw);
+      deleteLegacySecret(appId);
+      console.log(`Checked the App Secret of app ${appId} with SeaTalk and saved it to ${file} (mode 600).`);
       return 0;
     }
     default:
-      console.error("Usage: orca-seatalk secret set [--stdin] | status | delete  [--app-id <id>]");
+      console.error("Usage: orca-seatalk secret set [--stdin] | status | delete");
       return 2;
   }
 }
 
 function askWithDialog(appId: string): string {
   if (process.platform !== "darwin") throw new Error("no terminal to ask in; pipe the secret with --stdin");
-  const prompt = `Paste the App Secret of SeaTalk app ${appId.replace(/["\\]/g, "")} (open.seatalk.io > Basic Info & Credentials). It is stored in your login keychain.`;
+  const prompt = `Paste the App Secret of SeaTalk app ${appId.replace(/["\\]/g, "")} (open.seatalk.io > Basic Info & Credentials). It is saved in ${configFile().replace(/["\\]/g, "")}, readable only by you.`;
   try {
     return execFileSync(
       "osascript",

@@ -88,15 +88,28 @@ export function serviceStatus(label: string): ServiceStatus {
 }
 
 /** Writes the plist and (re)loads it, which starts the connector. */
-export function installService(opts: { home: string; launcher: string }): { label: string; plist: string; log: string } {
+export async function installService(opts: { home: string; launcher: string }): Promise<{ label: string; plist: string; log: string }> {
   const label = serviceLabel(opts.home);
   const plist = plistPath(label);
   fs.mkdirSync(path.dirname(plist), { recursive: true });
   fs.mkdirSync(path.dirname(logPath(opts.home)), { recursive: true, mode: 0o700 });
   fs.writeFileSync(plist, renderPlist({ label, launcher: opts.launcher, home: opts.home }), { mode: 0o644 });
+  // bootout returns before launchd has let go of the job; bootstrapping too soon fails with
+  // "Input/output error", so wait for it to unload and retry.
   bootout(label);
-  execFileSync("launchctl", ["bootstrap", domain(), plist], { stdio: ["ignore", "ignore", "pipe"] });
-  return { label, plist, log: logPath(opts.home) };
+  for (let i = 0; i < 40 && serviceStatus(label).loaded; i++) await sleep(250);
+  let lastError = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      execFileSync("launchctl", ["bootstrap", domain(), plist], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+      return { label, plist, log: logPath(opts.home) };
+    } catch (err) {
+      lastError = String((err as { stderr?: string }).stderr ?? err).trim();
+      if (serviceStatus(label).loaded) return { label, plist, log: logPath(opts.home) };
+      await sleep(1000);
+    }
+  }
+  throw new Error(`launchctl bootstrap ${label} failed: ${lastError}`);
 }
 
 export function uninstallService(home: string): boolean {
@@ -107,6 +120,8 @@ export function uninstallService(home: string): boolean {
   fs.rmSync(plist, { force: true });
   return was;
 }
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function bootout(label: string): void {
   try {

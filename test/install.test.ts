@@ -30,7 +30,6 @@ test("the plist runs `<launcher> start`, logs under the data dir, and names a no
 
 test("template placeholders count as unset", () => {
   assert.equal(real("YOUR_SEATALK_APP_ID"), undefined);
-  assert.equal(real("ONLY_FOR_WEBHOOK_MODE"), undefined);
   assert.equal(real("  "), undefined);
   assert.equal(real(" abc "), "abc");
 });

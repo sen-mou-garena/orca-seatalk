@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -9,7 +8,6 @@ import { extractReply, buildTurnPrompt } from "../src/prompt.ts";
 import { checkAccess, checkSendTarget } from "../src/seatalk/access.ts";
 import { conversationKeyOf, parseInboundEvent, renderThreadContext, replyTargetOf } from "../src/seatalk/inbound.ts";
 import { chunkMarkdown } from "../src/seatalk/outbound.ts";
-import { verifySeaTalkSignature } from "../src/seatalk/webhook-gateway.ts";
 import type { AgentReadEntry } from "../src/orca/orca-cli.ts";
 
 test("chunkMarkdown keeps short text whole and splits long text under the limit", () => {
@@ -41,42 +39,38 @@ test("chunkMarkdown hard-cuts a single huge line", () => {
   for (const c of chunks) assert.ok(c.length <= 4000);
 });
 
-test("verifySeaTalkSignature accepts sha256(body+secret) and rejects anything else", () => {
-  const body = Buffer.from('{"event_id":"1"}');
-  const sig = crypto.createHash("sha256").update(Buffer.concat([body, Buffer.from("s3cret")])).digest("hex");
-  assert.equal(verifySeaTalkSignature(body, "s3cret", sig), true);
-  assert.equal(verifySeaTalkSignature(body, "other", sig), false);
-  assert.equal(verifySeaTalkSignature(Buffer.from("{}"), "s3cret", sig), false);
-  assert.equal(verifySeaTalkSignature(body, "s3cret", "zz"), false);
-  assert.equal(verifySeaTalkSignature(body, "s3cret", ""), false);
-});
-
 const baseCfg = ConfigSchema.parse({ seatalk: { appId: "a", appSecret: "b" }, orca: { bot: "x" } });
 
-test("config defaults are closed: DMs allowlist, groups disabled, websocket", () => {
-  assert.equal(baseCfg.seatalk.mode, "websocket");
+test("config defaults are closed: DMs allowlist, groups disabled", () => {
   assert.equal(baseCfg.access.dmPolicy, "allowlist");
   assert.equal(baseCfg.access.groupPolicy, "disabled");
-  assert.equal(baseCfg.seatalk.webhook.port, 8080);
   assert.equal(baseCfg.behavior.threadSessions, true);
 });
 
-test("loadConfig requires a signing secret in webhook mode and reads env secrets", () => {
+test("loadConfig reads only ~/.orca-seatalk/config.json: env vars do not override it, retired webhook keys are dropped", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "orca-seatalk-"));
-  const file = path.join(dir, "config.json");
-  fs.writeFileSync(file, JSON.stringify({ seatalk: { mode: "webhook" }, orca: { bot: "b" } }));
+  fs.writeFileSync(
+    path.join(dir, "config.json"),
+    JSON.stringify({ seatalk: { appId: "id", appSecret: "from-file", mode: "webhook", signingSecret: "x", webhook: { port: 1 } }, orca: { bot: "b" } }),
+  );
   const saved = { ...process.env };
   try {
-    process.env.SEATALK_APP_ID = "id";
-    process.env.SEATALK_APP_SECRET = "secret";
-    delete process.env.SEATALK_SIGNING_SECRET;
-    assert.throws(() => loadConfig(file), /signingSecret/);
-    process.env.SEATALK_SIGNING_SECRET = "sig";
-    const cfg = loadConfig(file);
-    assert.equal(cfg.seatalk.appSecret, "secret");
-    assert.equal(cfg.seatalk.signingSecret, "sig");
+    process.env.ORCA_SEATALK_HOME = dir;
+    process.env.SEATALK_APP_ID = "env-id";
+    process.env.SEATALK_APP_SECRET = "from-env";
+    process.env.ORCA_SEATALK_BOT = "env-bot";
+    const cfg = loadConfig();
+    assert.equal(cfg.configPath, path.join(dir, "config.json"));
+    assert.equal(cfg.seatalk.appId, "id");
+    assert.equal(cfg.seatalk.appSecret, "from-file");
+    assert.equal(cfg.orca.bot, "b");
+    assert.equal("mode" in cfg.seatalk, false);
+
+    fs.writeFileSync(path.join(dir, "config.json"), JSON.stringify({ seatalk: { appId: "id" }, orca: { bot: "b" } }));
+    assert.throws(() => loadConfig(), /App Secret is missing: run `orca-seatalk secret set`/);
   } finally {
     process.env = saved;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
