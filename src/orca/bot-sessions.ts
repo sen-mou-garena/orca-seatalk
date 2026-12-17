@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { errorText, logger } from "../log.ts";
@@ -7,23 +6,50 @@ import type { OrcaBot, OrcaCli } from "./orca-cli.ts";
 
 export type SessionRecord = { sessionId: string; createdAt: number; lastUsedAt: number; label?: string };
 
-/** conversation key -> bot chat, persisted so a SeaTalk thread keeps its chat across restarts. */
+type StoreData = { version: 1; bot: string | null; sessions: Record<string, SessionRecord> };
+
+/** conversation key -> bot chat, persisted so a SeaTalk thread keeps its chat across restarts.
+ *
+ *  The file is the source of truth, not memory: `orca-seatalk sessions reset` runs in another
+ *  process while the connector is running, so every call first re-reads sessions.json when it
+ *  changed on disk (inode, size or mtime differ from what this process last read or wrote).
+ *  Otherwise the connector's next touch() would write the forgotten mapping back. Writes are
+ *  synchronous (the file is small) and atomic (temp file + rename), so the re-read and the
+ *  write that follows it leave no window for another process's change to be lost. */
 export class SessionStore {
   private readonly file: string;
-  private data: { version: 1; bot: string | null; sessions: Record<string, SessionRecord> };
-  private writing: Promise<void> = Promise.resolve();
+  private data: StoreData = { version: 1, bot: null, sessions: {} };
+  /** Stamp of the file as this process last saw it; null when it did not exist. */
+  private stamp: string | null = null;
 
   constructor(dataDir: string) {
     this.file = path.join(dataDir, "sessions.json");
-    this.data = { version: 1, bot: null, sessions: {} };
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (raw && raw.version === 1 && raw.sessions) this.data = raw;
-    } catch {}
+    this.reload();
+  }
+
+  /** Re-reads sessions.json now (the connector does this on SIGHUP). */
+  reload(): void {
+    const stamp = this.fileStamp();
+    let sessions: Record<string, SessionRecord> = {};
+    let bot = this.data.bot;
+    if (stamp !== null) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
+        if (raw && raw.version === 1 && raw.sessions && typeof raw.sessions === "object") {
+          sessions = raw.sessions;
+          bot = raw.bot ?? null;
+        }
+      } catch (err) {
+        logger("sessions").warn("cannot read sessions file, starting empty", { file: this.file, err: errorText(err) });
+      }
+    }
+    this.data = { version: 1, bot, sessions };
+    this.stamp = stamp;
   }
 
   /** Mappings belong to one bot; switching bots starts fresh chats. */
   bindBot(botId: string): void {
+    this.refresh();
     if (this.data.bot !== botId) {
       if (this.data.bot) logger("sessions").info("bot changed, forgetting old chats", { from: this.data.bot, to: botId });
       this.data = { version: 1, bot: botId, sessions: {} };
@@ -32,15 +58,19 @@ export class SessionStore {
   }
 
   get(key: string): SessionRecord | undefined {
+    this.refresh();
     return this.data.sessions[key];
   }
 
   set(key: string, record: SessionRecord): void {
+    this.refresh();
     this.data.sessions[key] = record;
     this.save();
   }
 
+  /** Marks a conversation used; does nothing (and writes nothing) when it was reset meanwhile. */
   touch(key: string): void {
+    this.refresh();
     const r = this.data.sessions[key];
     if (r) {
       r.lastUsedAt = Date.now();
@@ -49,6 +79,7 @@ export class SessionStore {
   }
 
   delete(key: string): boolean {
+    this.refresh();
     const had = key in this.data.sessions;
     delete this.data.sessions[key];
     if (had) this.save();
@@ -56,6 +87,7 @@ export class SessionStore {
   }
 
   clear(): number {
+    this.refresh();
     const n = Object.keys(this.data.sessions).length;
     this.data.sessions = {};
     this.save();
@@ -63,23 +95,42 @@ export class SessionStore {
   }
 
   entries(): Array<[string, SessionRecord]> {
+    this.refresh();
     return Object.entries(this.data.sessions);
   }
 
-  private save(): void {
-    const snapshot = JSON.stringify(this.data, null, 2);
-    this.writing = this.writing
-      .then(async () => {
-        await fsp.mkdir(path.dirname(this.file), { recursive: true });
-        const tmp = `${this.file}.${process.pid}.tmp`;
-        await fsp.writeFile(tmp, snapshot, { mode: 0o600 });
-        await fsp.rename(tmp, this.file);
-      })
-      .catch((err) => logger("sessions").error("save failed", { err: errorText(err) }));
+  /** Re-reads the file when another process changed it since this one last read or wrote it. */
+  private refresh(): void {
+    if (this.fileStamp() !== this.stamp) {
+      logger("sessions").info("sessions file changed on disk, re-reading", { file: this.file });
+      this.reload();
+    }
   }
 
+  private fileStamp(): string | null {
+    try {
+      const st = fs.statSync(this.file, { bigint: true });
+      return `${st.ino}:${st.size}:${st.mtimeNs}`;
+    } catch {
+      return null;
+    }
+  }
+
+  private save(): void {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+      fs.renameSync(tmp, this.file);
+      this.stamp = this.fileStamp();
+    } catch (err) {
+      logger("sessions").error("save failed", { err: errorText(err) });
+    }
+  }
+
+  /** Writes are synchronous; kept so callers can still await a flush. */
   flush(): Promise<void> {
-    return this.writing;
+    return Promise.resolve();
   }
 }
 
