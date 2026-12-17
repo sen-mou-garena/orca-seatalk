@@ -11083,24 +11083,39 @@ function errorText(err) {
 
 // src/orca/bot-sessions.ts
 import * as fs from "node:fs";
-import * as fsp from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 var SessionStore = class {
   file;
-  data;
-  writing = Promise.resolve();
+  data = { version: 1, bot: null, sessions: {} };
+  /** Stamp of the file as this process last saw it; null when it did not exist. */
+  stamp = null;
   constructor(dataDir) {
     this.file = path.join(dataDir, "sessions.json");
-    this.data = { version: 1, bot: null, sessions: {} };
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (raw && raw.version === 1 && raw.sessions) this.data = raw;
-    } catch {
+    this.reload();
+  }
+  /** Re-reads sessions.json now (the connector does this on SIGHUP). */
+  reload() {
+    const stamp = this.fileStamp();
+    let sessions = {};
+    let bot = this.data.bot;
+    if (stamp !== null) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(this.file, "utf8"));
+        if (raw && raw.version === 1 && raw.sessions && typeof raw.sessions === "object") {
+          sessions = raw.sessions;
+          bot = raw.bot ?? null;
+        }
+      } catch (err) {
+        logger("sessions").warn("cannot read sessions file, starting empty", { file: this.file, err: errorText(err) });
+      }
     }
+    this.data = { version: 1, bot, sessions };
+    this.stamp = stamp;
   }
   /** Mappings belong to one bot; switching bots starts fresh chats. */
   bindBot(botId) {
+    this.refresh();
     if (this.data.bot !== botId) {
       if (this.data.bot) logger("sessions").info("bot changed, forgetting old chats", { from: this.data.bot, to: botId });
       this.data = { version: 1, bot: botId, sessions: {} };
@@ -11108,13 +11123,17 @@ var SessionStore = class {
     }
   }
   get(key) {
+    this.refresh();
     return this.data.sessions[key];
   }
   set(key, record2) {
+    this.refresh();
     this.data.sessions[key] = record2;
     this.save();
   }
+  /** Marks a conversation used; does nothing (and writes nothing) when it was reset meanwhile. */
   touch(key) {
+    this.refresh();
     const r = this.data.sessions[key];
     if (r) {
       r.lastUsedAt = Date.now();
@@ -11122,31 +11141,52 @@ var SessionStore = class {
     }
   }
   delete(key) {
+    this.refresh();
     const had = key in this.data.sessions;
     delete this.data.sessions[key];
     if (had) this.save();
     return had;
   }
   clear() {
+    this.refresh();
     const n = Object.keys(this.data.sessions).length;
     this.data.sessions = {};
     this.save();
     return n;
   }
   entries() {
+    this.refresh();
     return Object.entries(this.data.sessions);
   }
-  save() {
-    const snapshot = JSON.stringify(this.data, null, 2);
-    this.writing = this.writing.then(async () => {
-      await fsp.mkdir(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      await fsp.writeFile(tmp, snapshot, { mode: 384 });
-      await fsp.rename(tmp, this.file);
-    }).catch((err) => logger("sessions").error("save failed", { err: errorText(err) }));
+  /** Re-reads the file when another process changed it since this one last read or wrote it. */
+  refresh() {
+    if (this.fileStamp() !== this.stamp) {
+      logger("sessions").info("sessions file changed on disk, re-reading", { file: this.file });
+      this.reload();
+    }
   }
+  fileStamp() {
+    try {
+      const st = fs.statSync(this.file, { bigint: true });
+      return `${st.ino}:${st.size}:${st.mtimeNs}`;
+    } catch {
+      return null;
+    }
+  }
+  save() {
+    try {
+      fs.mkdirSync(path.dirname(this.file), { recursive: true });
+      const tmp = `${this.file}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 384 });
+      fs.renameSync(tmp, this.file);
+      this.stamp = this.fileStamp();
+    } catch (err) {
+      logger("sessions").error("save failed", { err: errorText(err) });
+    }
+  }
+  /** Writes are synchronous; kept so callers can still await a flush. */
   flush() {
-    return this.writing;
+    return Promise.resolve();
   }
 };
 async function resolveBot(orca, nameOrId) {
@@ -32606,6 +32646,54 @@ function otherConnectors(except) {
   }
   return found;
 }
+function connectorMarkerPath(dataDir) {
+  return path7.join(dataDir, "connector.json");
+}
+function writeConnectorMarker(dataDir) {
+  const file2 = connectorMarkerPath(dataDir);
+  try {
+    fs6.mkdirSync(dataDir, { recursive: true, mode: 448 });
+    fs6.writeFileSync(file2, JSON.stringify({ pid: process.pid, sighup: ["reload-sessions"] }) + "\n", { mode: 384 });
+  } catch {
+  }
+  return () => {
+    try {
+      const m = JSON.parse(fs6.readFileSync(file2, "utf8"));
+      if (m.pid === process.pid) fs6.rmSync(file2, { force: true });
+    } catch {
+    }
+  };
+}
+function markedPid(dataDir) {
+  try {
+    const m = JSON.parse(fs6.readFileSync(connectorMarkerPath(dataDir), "utf8"));
+    return typeof m.pid === "number" && Array.isArray(m.sighup) && m.sighup.includes("reload-sessions") ? m.pid : null;
+  } catch {
+    return null;
+  }
+}
+function signalSessionsReload(home, dataDir) {
+  const pid = markedPid(dataDir);
+  if (pid === null) return "no running connector that reloads on SIGHUP";
+  if (process.platform === "darwin") {
+    const label = serviceLabel(home);
+    const st = serviceStatus(label);
+    if (st.running && st.pid === pid) {
+      try {
+        execFileSync2("launchctl", ["kill", "SIGHUP", `${domain2()}/${label}`], { stdio: "ignore" });
+        return `signalled launchd ${label} (pid ${pid}) to reload`;
+      } catch {
+      }
+    }
+  }
+  if (!otherConnectors([process.pid]).some((c) => c.pid === pid)) return "no running connector that reloads on SIGHUP";
+  try {
+    process.kill(pid, "SIGHUP");
+    return `signalled connector pid ${pid} to reload`;
+  } catch (err) {
+    return `could not signal connector pid ${pid}: ${String(err)}`;
+  }
+}
 
 // src/setup.ts
 import * as fs7 from "node:fs";
@@ -43289,7 +43377,8 @@ async function start(cfg) {
   if (access.dmPolicy === "open" || access.groupPolicy === "open") {
     log.warn("access is open: anyone who can message the SeaTalk bot can make the Orca bot act on this computer");
   }
-  const sessions = new BotSessions({ orca, store: new SessionStore(cfg.dataDir), bot, mode: cfg.orca.sessions });
+  const store = new SessionStore(cfg.dataDir);
+  const sessions = new BotSessions({ orca, store, bot, mode: cfg.orca.sessions });
   const bridge = new Bridge({ cfg, client, orca, sessions });
   const controller = new AbortController();
   const stop = (signal) => {
@@ -43299,6 +43388,12 @@ async function start(cfg) {
   };
   process.once("SIGINT", () => stop("SIGINT"));
   process.once("SIGTERM", () => stop("SIGTERM"));
+  process.on("SIGHUP", () => {
+    log.info("SIGHUP: re-reading sessions");
+    store.reload();
+  });
+  const removeMarker = writeConnectorMarker(cfg.dataDir);
+  process.once("exit", removeMarker);
   log.info("starting", {
     bot: bot.name,
     agent: bot.agent,
@@ -43320,6 +43415,7 @@ async function sessionsCommand(cfg, args, all) {
     else if (args[1]) console.log(store.delete(args[1]) ? `Forgot ${args[1]}.` : `No conversation ${args[1]}.`);
     else throw new Error("sessions reset needs a key or --all");
     await store.flush();
+    console.log(signalSessionsReload(defaultDataDir(), cfg.dataDir));
     return;
   }
   const rows = store.entries();

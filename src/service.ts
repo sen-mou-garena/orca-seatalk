@@ -152,3 +152,58 @@ export function otherConnectors(except: readonly number[]): Array<{ pid: number;
   }
   return found;
 }
+
+/** Written by a running connector that re-reads sessions.json on SIGHUP. Older connectors have no
+ *  SIGHUP handler (the signal would kill them), so they are never signalled. */
+export function connectorMarkerPath(dataDir: string): string {
+  return path.join(dataDir, "connector.json");
+}
+
+export function writeConnectorMarker(dataDir: string): () => void {
+  const file = connectorMarkerPath(dataDir);
+  try {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, JSON.stringify({ pid: process.pid, sighup: ["reload-sessions"] }) + "\n", { mode: 0o600 });
+  } catch {}
+  return () => {
+    try {
+      const m = JSON.parse(fs.readFileSync(file, "utf8")) as { pid?: number };
+      if (m.pid === process.pid) fs.rmSync(file, { force: true });
+    } catch {}
+  };
+}
+
+function markedPid(dataDir: string): number | null {
+  try {
+    const m = JSON.parse(fs.readFileSync(connectorMarkerPath(dataDir), "utf8")) as { pid?: unknown; sighup?: unknown };
+    return typeof m.pid === "number" && Array.isArray(m.sighup) && m.sighup.includes("reload-sessions") ? m.pid : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Tells a running connector to re-read sessions.json: the launchd service, or one started by hand.
+ *  Only a connector that wrote the marker (and so handles SIGHUP) is signalled. Returns how it went. */
+export function signalSessionsReload(home: string, dataDir: string): string {
+  const pid = markedPid(dataDir);
+  if (pid === null) return "no running connector that reloads on SIGHUP";
+  if (process.platform === "darwin") {
+    const label = serviceLabel(home);
+    const st = serviceStatus(label);
+    if (st.running && st.pid === pid) {
+      try {
+        execFileSync("launchctl", ["kill", "SIGHUP", `${domain()}/${label}`], { stdio: "ignore" });
+        return `signalled launchd ${label} (pid ${pid}) to reload`;
+      } catch {
+        // fall through to a direct signal
+      }
+    }
+  }
+  if (!otherConnectors([process.pid]).some((c) => c.pid === pid)) return "no running connector that reloads on SIGHUP";
+  try {
+    process.kill(pid, "SIGHUP");
+    return `signalled connector pid ${pid} to reload`;
+  } catch (err) {
+    return `could not signal connector pid ${pid}: ${String(err)}`;
+  }
+}

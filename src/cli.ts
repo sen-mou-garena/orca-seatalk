@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { Bridge } from "./bridge.ts";
-import { loadConfig, type Config } from "./config.ts";
+import { defaultDataDir, loadConfig, type Config } from "./config.ts";
 import { errorText, logger } from "./log.ts";
 import { runDoctor } from "./doctor.ts";
 import { runMcpServer } from "./mcp-server.ts";
@@ -9,6 +9,7 @@ import { findOrcaBin, OrcaCli } from "./orca/orca-cli.ts";
 import { SeaTalkClient } from "./seatalk/client.ts";
 import { runWebSocketGateway } from "./seatalk/ws-gateway.ts";
 import { runSecret } from "./secret.ts";
+import { signalSessionsReload, writeConnectorMarker } from "./service.ts";
 import { runSetup, runUninstall } from "./setup.ts";
 import { VERSION } from "./version.ts";
 
@@ -109,7 +110,8 @@ async function start(cfg: Config): Promise<void> {
     log.warn("access is open: anyone who can message the SeaTalk bot can make the Orca bot act on this computer");
   }
 
-  const sessions = new BotSessions({ orca, store: new SessionStore(cfg.dataDir), bot, mode: cfg.orca.sessions });
+  const store = new SessionStore(cfg.dataDir);
+  const sessions = new BotSessions({ orca, store, bot, mode: cfg.orca.sessions });
   const bridge = new Bridge({ cfg, client, orca, sessions });
 
   const controller = new AbortController();
@@ -120,6 +122,14 @@ async function start(cfg: Config): Promise<void> {
   };
   process.once("SIGINT", () => stop("SIGINT"));
   process.once("SIGTERM", () => stop("SIGTERM"));
+  // `orca-seatalk sessions reset` sends SIGHUP after editing sessions.json. The store also notices
+  // the change on its own; this just re-reads it right away. Turns already running keep their chat.
+  process.on("SIGHUP", () => {
+    log.info("SIGHUP: re-reading sessions");
+    store.reload();
+  });
+  const removeMarker = writeConnectorMarker(cfg.dataDir);
+  process.once("exit", removeMarker);
 
   log.info("starting", {
     bot: bot.name,
@@ -143,6 +153,7 @@ async function sessionsCommand(cfg: Config, args: string[], all: boolean): Promi
     else if (args[1]) console.log(store.delete(args[1]) ? `Forgot ${args[1]}.` : `No conversation ${args[1]}.`);
     else throw new Error("sessions reset needs a key or --all");
     await store.flush();
+    console.log(signalSessionsReload(defaultDataDir(), cfg.dataDir));
     return;
   }
   const rows = store.entries();
