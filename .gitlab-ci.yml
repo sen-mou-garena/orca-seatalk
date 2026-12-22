@@ -1,0 +1,31 @@
+sync_github:
+  stage: deploy
+  tags:
+    - backend
+  image:
+    name: alpine/git:latest
+    entrypoint: [""]
+  variables:
+    GIT_DEPTH: "0"
+  resource_group: github-master
+  rules:
+    - if: '($CI_PIPELINE_SOURCE == "push" || $CI_PIPELINE_SOURCE == "web") && $CI_COMMIT_BRANCH == "master" && $CI_COMMIT_REF_PROTECTED == "true" && $GITHUB_REPOSITORY'
+      when: manual
+      allow_failure: true
+  script:
+    - |
+      set -eu
+      : "${GITHUB_TOKEN:?Configure a protected GitHub token}"
+      echo "$GITHUB_REPOSITORY" | grep -Eq '^[a-zA-Z0-9_-]+/[a-zA-Z0-9_.-]+$' || exit 1
+
+      # A newer push may have arrived while this job was queued.
+      git fetch --no-tags origin refs/heads/master
+      if [ "$(git rev-parse FETCH_HEAD)" != "$CI_COMMIT_SHA" ]; then
+        echo "Skipping superseded commit"
+        exit 0
+      fi
+
+      git -c credential.helper= \
+          -c 'credential.helper=!f() { if [ "$1" = get ]; then echo "username=x-access-token"; echo "password=$GITHUB_TOKEN"; fi; }; f' \
+          push --no-follow-tags "https://github.com/${GITHUB_REPOSITORY}.git" \
+          "$CI_COMMIT_SHA:refs/heads/master"
