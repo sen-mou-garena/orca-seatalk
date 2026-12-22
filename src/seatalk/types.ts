@@ -11,12 +11,19 @@ export type SeaTalkMessage = {
   message_id: string;
   quoted_message_id?: string;
   thread_id?: string;
-  tag: "text" | "image" | "file" | "video" | "combined_forwarded_chat_history" | string;
+  tag: "text" | "image" | "file" | "video" | "media_text" | "combined_forwarded_chat_history" | string;
   text?: { content?: string; plain_text?: string };
   image?: { content: string };
   file?: { content: string; filename: string };
   video?: { content: string };
   combined_forwarded_chat_history?: { content: unknown[] };
+  /** Images/videos (up to 9) with a caption. The caption is `content` in DM events and
+   *  `plain_text` in group events and the message APIs. Each media URL ends with `?seq=N`,
+   *  which selects the item: it must be requested exactly as given. */
+  media_text?: {
+    caption?: { content?: string; plain_text?: string } | null;
+    media_list?: Array<{ type?: string; content?: string }> | null;
+  };
 };
 
 /** `message_from_bot_subscriber`. */

@@ -9569,7 +9569,7 @@ var require_websocket = __commonJS({
     var net = __require("net");
     var querystring = __require("querystring");
     var tls = __require("tls");
-    var { randomBytes: randomBytes2, createHash: createHash2 } = __require("crypto");
+    var { randomBytes: randomBytes3, createHash: createHash2 } = __require("crypto");
     var { Duplex, Readable } = __require("stream");
     var { URL: URL2 } = __require("url");
     var PerMessageDeflate2 = require_permessage_deflate();
@@ -10123,7 +10123,7 @@ var require_websocket = __commonJS({
         }
       }
       const defaultPort = isSecure ? 443 : 80;
-      const key = randomBytes2(16).toString("base64");
+      const key = randomBytes3(16).toString("base64");
       const request = isSecure ? https.request : http.request;
       const protocolSet = /* @__PURE__ */ new Set();
       let perMessageDeflate;
@@ -11824,6 +11824,7 @@ function checkAccess(access, msg) {
 }
 
 // src/seatalk/inbound.ts
+import { randomBytes } from "node:crypto";
 import * as fs4 from "node:fs/promises";
 import * as path4 from "node:path";
 function parseInboundEvent(event) {
@@ -11915,6 +11916,24 @@ var ContentResolver = class {
         if (!saved) return { text: `[${m.tag} could not be downloaded]`, attachments: [] };
         return { text: `[${m.tag}: ${saved.path}]`, attachments: [saved] };
       }
+      case "media_text": {
+        const caption = captionOf(m);
+        const media = (m.media_text?.media_list ?? []).slice(0, MAX_MEDIA_TEXT_ITEMS);
+        const lines = caption ? [caption] : [];
+        const attachments = [];
+        for (const [i, item] of media.entries()) {
+          const kind = mediaKind(item?.type);
+          const saved = item?.content ? await this.download(item.content, m.message_id, kind, void 0, i + 1) : null;
+          const label = media.length > 1 ? `${kind} ${i + 1}/${media.length}` : kind;
+          if (saved) {
+            attachments.push(saved);
+            lines.push(`[${label}: ${saved.path}]`);
+          } else {
+            lines.push(`[${label} could not be downloaded]`);
+          }
+        }
+        return { text: lines.join("\n") || "[media message]", attachments };
+      }
       case "combined_forwarded_chat_history": {
         const items = m.combined_forwarded_chat_history?.content ?? [];
         const lines = [];
@@ -11950,7 +11969,8 @@ var ContentResolver = class {
       return null;
     }
   }
-  async download(url2, messageId, kind, filename) {
+  /** `index` numbers the items of one multi-media message so their files do not overwrite each other. */
+  async download(url2, messageId, kind, filename, index) {
     let parsed;
     try {
       parsed = new URL(url2);
@@ -11968,7 +11988,8 @@ var ContentResolver = class {
       await fs4.mkdir(dir, { recursive: true });
       const type = contentType.split(";")[0]?.trim() ?? "application/octet-stream";
       const name = filename ? safeFilename(filename) : `${kind}${EXT_BY_TYPE[type] ?? (kind === "image" ? ".png" : kind === "video" ? ".mp4" : ".bin")}`;
-      const prefix = (messageId ?? String(Date.now())).replace(/[^\w-]/g, "").slice(0, 40);
+      const id = (messageId ?? `${Date.now()}-${randomBytes(3).toString("hex")}`).replace(/[^\w-]/g, "").slice(0, 40);
+      const prefix = index === void 0 ? id : `${id}-${index}`;
       const file2 = path4.join(dir, `${prefix}-${name}`);
       await fs4.writeFile(file2, buffer, { mode: 384 });
       return { path: file2, contentType: type, kind, filename };
@@ -11978,6 +11999,14 @@ var ContentResolver = class {
     }
   }
 };
+var MAX_MEDIA_TEXT_ITEMS = 9;
+function mediaKind(type) {
+  return type === "image" || type === "video" ? type : "file";
+}
+function captionOf(m) {
+  const c = m.media_text?.caption;
+  return (c?.plain_text || c?.content || "").trim();
+}
 function senderPrefix(data) {
   const sender = data.sender;
   const sent = data.message_sent_time;
@@ -11993,6 +12022,15 @@ function contextText(m) {
       return `[file: ${msg.file?.filename ?? "unnamed"}]`;
     case "combined_forwarded_chat_history":
       return "[forwarded messages]";
+    case "media_text": {
+      const counts = /* @__PURE__ */ new Map();
+      for (const item of msg.media_text?.media_list ?? []) {
+        const kind = mediaKind(item?.type);
+        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      }
+      const media = [...counts].map(([kind, n]) => n > 1 ? `${n} ${kind}s` : kind).join(", ");
+      return [captionOf(msg), `[${media || "media"}]`].filter(Boolean).join(" ");
+    }
     default:
       return `[${msg.tag ?? "message"}]`;
   }

@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { errorText, logger } from "../log.ts";
@@ -121,6 +122,25 @@ export class ContentResolver {
         if (!saved) return { text: `[${m.tag} could not be downloaded]`, attachments: [] };
         return { text: `[${m.tag}: ${saved.path}]`, attachments: [saved] };
       }
+      case "media_text": {
+        const caption = captionOf(m);
+        const media = (m.media_text?.media_list ?? []).slice(0, MAX_MEDIA_TEXT_ITEMS);
+        const lines: string[] = caption ? [caption] : [];
+        const attachments: ResolvedAttachment[] = [];
+        for (const [i, item] of media.entries()) {
+          const kind = mediaKind(item?.type);
+          // The URL is used exactly as given: its `?seq=N` picks this item out of the message.
+          const saved = item?.content ? await this.download(item.content, m.message_id, kind, undefined, i + 1) : null;
+          const label = media.length > 1 ? `${kind} ${i + 1}/${media.length}` : kind;
+          if (saved) {
+            attachments.push(saved);
+            lines.push(`[${label}: ${saved.path}]`);
+          } else {
+            lines.push(`[${label} could not be downloaded]`);
+          }
+        }
+        return { text: lines.join("\n") || "[media message]", attachments };
+      }
       case "combined_forwarded_chat_history": {
         const items = m.combined_forwarded_chat_history?.content ?? [];
         const lines: string[] = [];
@@ -158,11 +178,13 @@ export class ContentResolver {
     }
   }
 
+  /** `index` numbers the items of one multi-media message so their files do not overwrite each other. */
   private async download(
     url: string,
     messageId: string | undefined,
     kind: "image" | "file" | "video",
     filename?: string,
+    index?: number,
   ): Promise<ResolvedAttachment | null> {
     let parsed: URL;
     try {
@@ -183,7 +205,8 @@ export class ContentResolver {
       const name = filename
         ? safeFilename(filename)
         : `${kind}${EXT_BY_TYPE[type] ?? (kind === "image" ? ".png" : kind === "video" ? ".mp4" : ".bin")}`;
-      const prefix = (messageId ?? String(Date.now())).replace(/[^\w-]/g, "").slice(0, 40);
+      const id = (messageId ?? `${Date.now()}-${randomBytes(3).toString("hex")}`).replace(/[^\w-]/g, "").slice(0, 40);
+      const prefix = index === undefined ? id : `${id}-${index}`;
       const file = path.join(dir, `${prefix}-${name}`);
       await fs.writeFile(file, buffer, { mode: 0o600 });
       return { path: file, contentType: type, kind, filename };
@@ -192,6 +215,18 @@ export class ContentResolver {
       return null;
     }
   }
+}
+
+/** SeaTalk sends at most 9 media items in one media_text message. */
+const MAX_MEDIA_TEXT_ITEMS = 9;
+
+function mediaKind(type: string | undefined): "image" | "video" | "file" {
+  return type === "image" || type === "video" ? type : "file";
+}
+
+function captionOf(m: SeaTalkMessage): string {
+  const c = m.media_text?.caption;
+  return (c?.plain_text || c?.content || "").trim();
 }
 
 function senderPrefix(data: Record<string, unknown>): string {
@@ -211,6 +246,15 @@ function contextText(m: Record<string, unknown>): string {
       return `[file: ${msg.file?.filename ?? "unnamed"}]`;
     case "combined_forwarded_chat_history":
       return "[forwarded messages]";
+    case "media_text": {
+      const counts = new Map<string, number>();
+      for (const item of msg.media_text?.media_list ?? []) {
+        const kind = mediaKind(item?.type);
+        counts.set(kind, (counts.get(kind) ?? 0) + 1);
+      }
+      const media = [...counts].map(([kind, n]) => (n > 1 ? `${n} ${kind}s` : kind)).join(", ");
+      return [captionOf(msg), `[${media || "media"}]`].filter(Boolean).join(" ");
+    }
     default:
       return `[${msg.tag ?? "message"}]`;
   }
