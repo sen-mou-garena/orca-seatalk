@@ -13,7 +13,7 @@ All the work is done by one command, `bin/orca-seatalk setup --json`, which you 
 
 ## 1. Check the prerequisites
 
-- macOS, with Orca installed and running: `orca status` reports the runtime ready. If not, ask the user to start Orca (or run `orca open`).
+- macOS, or Windows (see [On Windows](#on-windows) for what differs), with Orca installed and running: `orca status` reports the runtime ready. If not, ask the user to start Orca (or run `orca open`).
 - At least one Orca bot: `orca bot list`. If there is none, ask the user to create one in Orca first.
 - `git`.
 
@@ -30,6 +30,8 @@ If `~/.orca-seatalk/app` already exists and is a clone of the same repository, u
 Done when `~/.orca-seatalk/app/bin/orca-seatalk version` prints a version.
 
 ## 3. Run setup until it finishes
+
+On Windows, include `--no-service` on every setup run, including retries and updates.
 
 ```sh
 ~/.orca-seatalk/app/bin/orca-seatalk setup --json [--bot "<bot name>"] [--app-id <id>] [--allow <email>]...
@@ -55,7 +57,7 @@ The waits you will meet:
 - **`secret`** — run `~/.orca-seatalk/app/bin/orca-seatalk secret set` yourself. With no terminal attached it opens a macOS dialog on the user's screen: tell the user to paste the App Secret (open.seatalk.io › Basic Info & Credentials) there and press Save. The command checks the secret with SeaTalk before saving it, and waits up to 10 minutes. If you are on another machine than the user's screen, ask the user to run that command in their own terminal instead (in Claude Code: `! ~/.orca-seatalk/app/bin/orca-seatalk secret set`).
 - **`service`** — another connector is already running (often one the user started by hand). Ask whether to stop it; with a yes, rerun with `--replace-running`.
 
-Done when setup prints `{"event":"result","ok":true,...}` and exits 0. It has then started the connector as a launchd service (`dev.orca-seatalk`) and given the bot its `seatalk` tool.
+Done when setup prints `{"event":"result","ok":true,...}` and exits 0. The bot now has its `seatalk` tool. On macOS, launchd starts the connector. On Windows, [create and launch the shortcut](#first-windows-install) before verification.
 
 ## 4. Verify
 
@@ -70,12 +72,43 @@ Done when it prints `"ok":true`. Then ask the user to:
 
 ## 5. Report to the user
 
-Tell them, briefly: which Orca bot answers on SeaTalk, who may message it, that it runs in the background and starts at login (log: `~/.orca-seatalk/logs/connector.log`), and that anyone allowed can make the bot act on this computer with the user's permissions. Mention how to update and remove it (below).
+Tell them, briefly: which Orca bot answers on SeaTalk, who may message it, and that anyone allowed can make the bot act on this computer with the user's permissions. Mention how to update and remove it (below).
+
+On macOS, mention that the connector starts at login and logs to `~/.orca-seatalk/logs/connector.log`. On Windows, after verifying the first launch, give this reminder in the user's language:
+
+> The connector is running. Keep its window open. After restarting your computer, open Orca and double-click **Orca SeaTalk** on your desktop to start the connector again.
 
 ## Later tasks
 
-- **Update:** `git -C ~/.orca-seatalk/app pull --ff-only && ~/.orca-seatalk/app/bin/orca-seatalk setup --json`. Setup restarts the service, which interrupts a turn in progress.
+- **Update:** `git -C ~/.orca-seatalk/app pull --ff-only && ~/.orca-seatalk/app/bin/orca-seatalk setup --json`. On macOS, setup restarts the service, which interrupts a turn in progress.
 - **Allow more people:** rerun setup with `--allow <email>` for each new person.
 - **Enable a group** (only when the user asks): add the bot to the SeaTalk group; have someone @mention the bot there; read the group id from the log line `"msg":"message refused"` (`groupId`). In `~/.orca-seatalk/config.json` set `access.groupPolicy` to `"allowlist"`, add the id to `access.groupAllowFrom`, and list who may use the bot there in `access.groupSenderAllowFrom` (emails). Then rerun setup to restart the service.
 - **Check health:** `~/.orca-seatalk/app/bin/orca-seatalk doctor`.
 - **Remove:** `~/.orca-seatalk/app/bin/orca-seatalk uninstall` stops the service and removes the bot's tool, keeping the config. Add `--purge` to also delete `~/.orca-seatalk` (except the checkout), config and App Secret included.
+
+## On Windows
+
+The steps are the same, with these differences:
+
+- **Commands:** use `%USERPROFILE%\.orca-seatalk\app\bin\orca-seatalk.cmd` wherever this guide says `~/.orca-seatalk/app/bin/orca-seatalk` (in PowerShell: `& "$env:USERPROFILE\.orca-seatalk\app\bin\orca-seatalk.cmd"`). Clone into `%USERPROFILE%\.orca-seatalk\app`. The launcher finds Orca in `%LOCALAPPDATA%\Programs\Orca` or `%ProgramFiles%\Orca`; if Orca is elsewhere, set `ORCA_BIN` to its `resources\bin\orca.exe`.
+- **`secret`:** there is no dialog. Ask the user to run `orca-seatalk.cmd secret set` in their own terminal (in Claude Code: `! %USERPROFILE%\.orca-seatalk\app\bin\orca-seatalk.cmd secret set`); it asks for the secret in a hidden prompt.
+- Run `setup --json --no-service`. Leave sign-in startup disabled. After an update, restart the connector from the shortcut when no turn is in progress.
+- **Log:** `%USERPROFILE%\.orca-seatalk\logs\connector.log`.
+- **Remove:** `uninstall` is not automated on Windows yet; it prints the manual steps.
+
+### First Windows install
+
+After setup succeeds, run this in PowerShell as the installing user. Adjust the launcher path for a custom checkout. If the connector is already running, skip the final `Start-Process` line.
+
+```powershell
+$launcher = Join-Path $env:USERPROFILE '.orca-seatalk\app\bin\orca-seatalk.cmd'
+$link = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'Orca SeaTalk.lnk'
+$shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+$shortcut.TargetPath = $launcher
+$shortcut.Arguments = 'start'
+$shortcut.WorkingDirectory = Split-Path $launcher
+$shortcut.Save()
+Start-Process -FilePath $link
+```
+
+Allow a few seconds for startup, then run `doctor --json` as in step 4. Confirm that the service check reports a running connector. A missing startup entry warning is expected. If the process exits, check the connector log before retrying.

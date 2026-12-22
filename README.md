@@ -1,6 +1,6 @@
 # orca-seatalk
 
-> **AI agents installing this:** follow [INSTALL.md](INSTALL.md).
+> **AI agents installing this:** follow [INSTALL.md](INSTALL.md). On **Windows (Early Beta)**, skip the sign-in startup step and follow the [first Windows install](INSTALL.md#first-windows-install) instructions.
 
 A SeaTalk connector for [Orca](https://orca.dev) bots. People message your SeaTalk bot app (DM, group @mention, or thread) and an Orca bot on your computer answers. This project is modeled on [openclaw-seatalk](https://github.com/lf4096/openclaw-seatalk).
 
@@ -40,7 +40,7 @@ Orca treats any chat in a bot's home folder as one of that bot's chats. These ch
 ## Prerequisites
 
 1. **Orca** is installed and running on this computer, and has at least one bot (`orca bot list`). The bot's agent must support Orca chats; Codex and Claude do.
-2. **Nothing else to install.** `bin/orca-seatalk` runs the prebuilt `dist/orca-seatalk.mjs` on Orca's built-in runtime; Orca.app must be in /Applications or ~/Applications.
+2. **Nothing else to install.** `bin/orca-seatalk` runs the prebuilt `dist/orca-seatalk.mjs` on Orca's built-in runtime; Orca.app must be in /Applications or ~/Applications. On **Windows (Early Beta)**, `bin\orca-seatalk.cmd` does the same with Orca.exe; see [INSTALL.md](INSTALL.md#on-windows).
 3. **A SeaTalk bot app** on the [SeaTalk Open Platform](https://open.seatalk.io/):
    - Note the **App ID** and **App Secret** from Basic Info & Credentials. The secret goes in through `orca-seatalk secret set`, never through chat.
    - Enable the Bot capability and set its status to **Online**.
@@ -54,7 +54,7 @@ Orca treats any chat in a bot's home folder as one of that bot's chats. These ch
 
 ## Install
 
-Easiest: give your coding agent (Codex, Claude Code, …) this repository's URL and ask it to install it; it follows [INSTALL.md](INSTALL.md). By hand:
+Easiest: give your coding agent (Codex, Claude Code, …) this repository's URL and ask it to install it; it follows [INSTALL.md](INSTALL.md). To install manually on macOS:
 
 ```bash
 git clone <this repo> ~/.orca-seatalk/app
@@ -64,11 +64,25 @@ git clone <this repo> ~/.orca-seatalk/app
 ~/.orca-seatalk/app/bin/orca-seatalk doctor         # checks everything
 ```
 
-`setup` can be run any number of times. It writes `~/.orca-seatalk/config.json`, starts the connector as a launchd agent (`dev.orca-seatalk`, started at login, restarted if it exits, log in `~/.orca-seatalk/logs/connector.log`), and gives the bot the `seatalk` MCP tool. Anything only you can do is reported as a step to take, and `--json` prints those as events for an agent. Update with `git pull --ff-only` and `setup` again; remove with `orca-seatalk uninstall [--purge]`. Orca itself must be running; `orca serve service install` keeps a headless Orca runtime up.
+`setup` can be run any number of times. It writes `~/.orca-seatalk/config.json` and gives the bot the `seatalk` MCP tool. Anything only you can do is reported as a step to take, and `--json` prints those as events for an agent. Update with `git pull --ff-only` and `setup` again; remove with `orca-seatalk uninstall [--purge]`. Orca itself must be running; `orca serve service install` keeps a headless Orca runtime up.
+
+On macOS, `setup` installs the launchd agent `dev.orca-seatalk`. It starts at login, restarts if it exits, and logs to `~/.orca-seatalk/logs/connector.log`.
+
+### Windows (Early Beta)
+
+On first install, your coding agent creates an **Orca SeaTalk** desktop shortcut and launches the connector for you. Keep its window open. **After restarting your computer, open Orca and double-click the shortcut to start the connector again.** If the connector crashes, use the same shortcut to restart it.
+
+Installing by hand? Use the [Windows commands](INSTALL.md#on-windows) and skip the sign-in startup step. Pass `--no-service` to each `setup` command to skip the sign-in prompt and finish configuration. Create a desktop shortcut named **Orca SeaTalk** with this target (adjust the path if you cloned elsewhere):
+
+```text
+"%USERPROFILE%\.orca-seatalk\app\bin\orca-seatalk.cmd" start
+```
+
+Double-click the shortcut once to start the connector, then run `orca-seatalk.cmd doctor`.
 
 ## Configure
 
-`setup` covers the usual settings. For the rest, edit `~/.orca-seatalk/config.json` and run `setup` again to restart the service.
+`setup` covers the usual settings. For the rest, edit `~/.orca-seatalk/config.json` and restart the connector. On macOS, run `setup` again. On Windows, close the connector window and reopen it from the desktop shortcut.
 
 Everything, App Secret included, lives in that one file (mode 0600); `orca-seatalk secret set` writes the secret there after SeaTalk accepts it. See [`config.example.json`](config.example.json) for every option.
 
@@ -95,7 +109,7 @@ Everything, App Secret included, lives in that one file (mode 0600); `orca-seata
 
 ## Run
 
-The service runs `orca-seatalk start` for you. To run it in the foreground instead (after `orca-seatalk uninstall`, so only one connector uses the app):
+On macOS, the service runs `orca-seatalk start` for you. To run it in the foreground instead (after `orca-seatalk uninstall`, so only one connector uses the app):
 
 ```bash
 ~/.orca-seatalk/app/bin/orca-seatalk start

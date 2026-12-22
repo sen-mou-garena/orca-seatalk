@@ -8,6 +8,7 @@ import { SeaTalkClient } from "./seatalk/client.ts";
 import { launcherPath, logPath, otherConnectors, serviceLabel, serviceStatus } from "./service.ts";
 import { readRawConfig, real, runtimeName, section } from "./setup.ts";
 import { VERSION } from "./version.ts";
+import { autostartCommand, readAutostart, runningConnector } from "./windows.ts";
 
 type Check = { name: string; status: "ok" | "warn" | "fail" | "info"; detail: string; fix?: string };
 
@@ -29,7 +30,8 @@ export async function runDoctor(o: { json: boolean; service?: boolean }): Promis
   let cfg: Config | null = null;
   try {
     cfg = loadConfig();
-    const mode = cfg.configPath ? fs.statSync(cfg.configPath).mode & 0o777 : 0o600;
+    // Windows reports every file as 0666; the user's profile folder is what keeps the file private.
+    const mode = cfg.configPath && process.platform !== "win32" ? fs.statSync(cfg.configPath).mode & 0o777 : 0o600;
     add({
       name: "config",
       status: mode & 0o077 ? "warn" : "ok",
@@ -99,6 +101,20 @@ export async function runDoctor(o: { json: boolean; service?: boolean }): Promis
         `groups ${a.groupPolicy}${a.groupPolicy === "allowlist" ? ` [${a.groupAllowFrom.join(", ")}]` : ""}` +
         (nobody ? "; no one can reach the bot" : open ? "; open: anyone can make the bot act on this computer" : ""),
     });
+  }
+
+  if (o.service !== false && process.platform === "win32") {
+    const label = serviceLabel(home);
+    let entry: string | null = null;
+    try {
+      entry = readAutostart(label);
+    } catch {}
+    const pid = runningConnector(cfg?.dataDir ?? home);
+    if (pid !== null) add({ name: "service", status: "ok", detail: `connector running (pid ${pid}), log ${logPath(home)}` });
+    else add({ name: "service", status: "fail", detail: "the connector is not running", fix: `Run \`${launcher} setup\` (or \`${launcher} start\`); if it stops again, read ${logPath(home)}.` });
+    if (entry === null) add({ name: "autostart", status: "warn", detail: `no startup entry "${label}": the connector will not start when you sign in`, fix: `Run \`${launcher} setup\`.` });
+    else if (entry !== autostartCommand(launcher)) add({ name: "autostart", status: "warn", detail: `the startup entry "${label}" runs \`${entry}\`, not this checkout`, fix: `Run \`${launcher} setup --allow-autostart\`.` });
+    else add({ name: "autostart", status: "ok", detail: `startup entry "${label}"` });
   }
 
   if (o.service !== false && process.platform === "darwin") {

@@ -12,10 +12,11 @@ const DEFAULT_HOME = path.join(os.homedir(), ".orca-seatalk");
 
 /** `bin/orca-seatalk` next to this code: one level up from src/ (dev) or dist/ (bundle). The
  *  launcher passes its own path, which wins. */
-export function launcherPath(): string {
+export function launcherPath(platform: NodeJS.Platform = process.platform): string {
   const fromEnv = process.env.ORCA_SEATALK_LAUNCHER;
   if (fromEnv) return fromEnv;
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "orca-seatalk");
+  const name = platform === "win32" ? "orca-seatalk.cmd" : "orca-seatalk";
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", name);
 }
 
 /** One label per data dir, so several connectors (one per SeaTalk app) can each have a service. */
@@ -187,6 +188,8 @@ function markedPid(dataDir: string): number | null {
 export function signalSessionsReload(home: string, dataDir: string): string {
   const pid = markedPid(dataDir);
   if (pid === null) return "no running connector that reloads on SIGHUP";
+  // Windows has no SIGHUP; the connector notices the changed file before its next message anyway.
+  if (process.platform === "win32") return `connector pid ${pid} re-reads sessions.json before its next message`;
   if (process.platform === "darwin") {
     const label = serviceLabel(home);
     const st = serviceStatus(label);

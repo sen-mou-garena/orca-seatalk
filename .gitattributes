@@ -1,1 +1,4 @@
 dist/orca-seatalk.mjs -diff linguist-generated=true
+# The bash launcher must keep LF even in a Windows checkout; cmd.exe wants CRLF.
+bin/orca-seatalk text eol=lf
+*.cmd text eol=crlf

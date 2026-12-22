@@ -65,7 +65,7 @@ export async function runSecret(action: string | undefined, o: SecretOptions): P
 }
 
 function askWithDialog(appId: string): string {
-  if (process.platform !== "darwin") throw new Error("no terminal to ask in; pipe the secret with --stdin");
+  if (process.platform !== "darwin") throw new Error("no terminal to ask in: the user should run `orca-seatalk secret set` in their own terminal");
   const prompt = `Paste the App Secret of SeaTalk app ${appId.replace(/["\\]/g, "")} (open.seatalk.io > Basic Info & Credentials). It is saved in ${configFile().replace(/["\\]/g, "")}, readable only by you.`;
   try {
     return execFileSync(

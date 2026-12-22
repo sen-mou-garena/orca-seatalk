@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { configFile, defaultDataDir, loadConfig } from "./config.ts";
 import { deleteLegacySecret, readLegacySecret } from "./keychain.ts";
@@ -15,6 +16,7 @@ import {
   serviceStatus,
   uninstallService,
 } from "./service.ts";
+import { autostartCommand, isAlive, readAutostart, runningConnector, startConnector, stopConnector, writeAutostart } from "./windows.ts";
 
 /** What a SeaTalk bot app needs before the connector can use it. */
 export const SEATALK_APP_STEPS = [
@@ -117,7 +119,19 @@ export function real(v: unknown): string | undefined {
 }
 
 export function runtimeName(): string {
-  return process.execPath.includes(".app/Contents/MacOS/") ? "Orca's built-in runtime" : `node at ${process.execPath}`;
+  const orca = process.execPath.includes(".app/Contents/MacOS/") || /[\\/]Orca\.exe$/i.test(process.execPath);
+  return orca ? "Orca's built-in runtime" : `node at ${process.execPath}`;
+}
+
+/** How setup asks for the App Secret: a dialog on macOS; elsewhere the user types it into a hidden
+ *  prompt in their own terminal, since an agent must not handle it. */
+function secretRequest(launcher: string, file: string): string {
+  const how =
+    process.platform === "darwin"
+      ? `Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it`
+      : `Ask the user to run \`${launcher} secret set\` in their own terminal (in Claude Code: \`! ${launcher} secret set\`), which asks for it in a hidden prompt`;
+  const where = process.platform === "win32" ? `saved in ${file}` : `saved in ${file} (mode 600)`;
+  return `${how}, and it is ${where}. Never ask for the secret in chat or read it yourself.`;
 }
 
 export type SetupOptions = {
@@ -126,6 +140,8 @@ export type SetupOptions = {
   allow: string[];
   service: boolean;
   replaceRunning: boolean;
+  /** Windows: the user agreed to a sign-in startup entry. */
+  allowAutostart?: boolean;
   json: boolean;
 };
 
@@ -243,10 +259,8 @@ export async function runSetup(o: SetupOptions): Promise<number> {
       r.wait(
         "secret",
         "human",
-        `The App Secret of SeaTalk app ${appId} is needed (open.seatalk.io > Basic Info & Credentials). ` +
-          `Run \`${launcher} secret set\`: a macOS dialog asks the user to paste it, and it is saved in ${file} (mode 600). ` +
-          "Never ask for the secret in chat or read it yourself.",
-        "Run setup again once the dialog is done.",
+        `The App Secret of SeaTalk app ${appId} is needed (open.seatalk.io > Basic Info & Credentials). ${secretRequest(launcher, file)}`,
+        "Run setup again once it is saved.",
       );
     }
   }
@@ -269,6 +283,9 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   // Service
   if (!o.service) {
     r.skip("service", "--no-service: start it with `orca-seatalk start`");
+  } else if (process.platform === "win32") {
+    const code = await windowsService(r, { home, dataDir: cfg.dataDir, launcher, allowAutostart: o.allowAutostart === true });
+    if (code !== null) return code;
   } else if (process.platform !== "darwin") {
     r.skip("service", "launchd is macOS only: run `orca-seatalk start` under your own supervisor");
   } else {
@@ -325,6 +342,68 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   return 0;
 }
 
+/** Windows: a sign-in Run entry (added once the user agrees) keeps the connector starting with
+ *  their session; setup restarts the running connector so it reads the new config. Returns an exit
+ *  code to end setup with, or null to go on. */
+async function windowsService(
+  r: Reporter,
+  o: { home: string; dataDir: string; launcher: string; allowAutostart: boolean },
+): Promise<number | null> {
+  const label = serviceLabel(o.home);
+  const log = logPath(o.home);
+  const isDefaultHome = path.resolve(o.home) === path.join(os.homedir(), ".orca-seatalk");
+  let note = "";
+  if (!isDefaultHome) {
+    note = "no startup entry for a non-default data dir; ";
+  } else {
+    let current: string | null;
+    try {
+      current = readAutostart(label);
+    } catch (err) {
+      return r.fail("service", "autostart_failed", `could not read the startup entries: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
+    }
+    const desired = autostartCommand(o.launcher);
+    if (current === null && !o.allowAutostart) {
+      r.wait(
+        "service",
+        "input",
+        `To keep the connector running, setup adds a startup entry "${label}" that starts it whenever the user signs in to Windows. ` +
+          "It needs no administrator rights and shows in Settings > Apps > Startup, where it can be turned off. Ask the user whether to add it.",
+        "With their yes, run setup again with --allow-autostart. Without it, run setup again with --no-service and start the connector by hand: `orca-seatalk start`.",
+      );
+      r.emit({ event: "result", ok: false, waiting: ["service"], detail: "waiting on: service" });
+      return 3;
+    }
+    if (current !== desired) {
+      try {
+        writeAutostart(label, desired);
+      } catch (err) {
+        return r.fail("service", "autostart_failed", `could not add the startup entry: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
+      }
+      note = current === null ? `added startup entry ${label}; ` : `updated startup entry ${label}; `;
+    } else {
+      note = `startup entry ${label}; `;
+    }
+  }
+  const running = runningConnector(o.dataDir);
+  if (running !== null && !(await stopConnector(running, o.dataDir))) {
+    return r.fail("service", "stop_failed", `could not stop the running connector (pid ${running})`, `End it in Task Manager (an Orca process running orca-seatalk), then run setup again.`);
+  }
+  let pid: number;
+  try {
+    pid = startConnector(o.launcher);
+  } catch (err) {
+    return r.fail("service", "service_failed", errorText(err), `Start it by hand with \`${o.launcher} start\` to see why.`);
+  }
+  const registered = await waitForLog(log, /"msg":"registered"/, 20_000);
+  if (!isAlive(pid)) {
+    return r.fail("service", "service_not_running", "the connector exited right after starting", `Read ${log}, fix what it reports, then run setup again.`);
+  }
+  r.step("service", `${note}${running !== null ? "restarted" : "started"} the connector (pid ${pid}), log ${log}`);
+  if (!registered) r.warn("service", "the connector has not reported a SeaTalk connection yet", `Watch ${log}; the SeaTalk portal's Re-verify needs it connected.`);
+  return null;
+}
+
 /** Gives the bot the `seatalk` MCP tool pointing at this checkout, replacing an older entry. */
 export async function ensureBotTool(orca: OrcaCli, bot: string, launcher: string): Promise<string> {
   const desired = `${launcher} mcp`;
@@ -368,6 +447,17 @@ export async function runUninstall(o: UninstallOptions): Promise<number> {
   } catch {}
   const seatalk = section(raw, "seatalk");
   const orcaCfg = section(raw, "orca");
+  if (process.platform === "win32") {
+    const bot = real(orcaCfg.bot) ?? "<bot>";
+    return r.fail(
+      "uninstall",
+      "unsupported_on_windows",
+      "uninstall is not automated on Windows yet",
+      `Remove it by hand: end the connector in Task Manager (an Orca process running orca-seatalk); delete the startup entry "${serviceLabel(home)}" ` +
+        `(Settings > Apps > Startup, or: reg delete HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run /v ${serviceLabel(home)} /f); ` +
+        `remove the bot's tool: orca bot tools rm seatalk --bot "${bot}"; then delete ${home}.`,
+    );
+  }
   if (process.platform === "darwin") {
     r.step("service", uninstallService(home) ? `removed ${serviceLabel(home)}` : "no service installed");
   }

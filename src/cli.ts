@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { Bridge } from "./bridge.ts";
 import { defaultDataDir, loadConfig, type Config } from "./config.ts";
-import { errorText, logger } from "./log.ts";
+import { errorText, logCrashes, logger, logToFile } from "./log.ts";
 import { runDoctor } from "./doctor.ts";
 import { runMcpServer } from "./mcp-server.ts";
 import { BotSessions, resolveBot, SessionStore } from "./orca/bot-sessions.ts";
@@ -9,7 +9,7 @@ import { findOrcaBin, OrcaCli } from "./orca/orca-cli.ts";
 import { SeaTalkClient } from "./seatalk/client.ts";
 import { runWebSocketGateway } from "./seatalk/ws-gateway.ts";
 import { runSecret } from "./secret.ts";
-import { signalSessionsReload, writeConnectorMarker } from "./service.ts";
+import { logPath, signalSessionsReload, writeConnectorMarker } from "./service.ts";
 import { runSetup, runUninstall } from "./setup.ts";
 import { VERSION } from "./version.ts";
 
@@ -21,6 +21,7 @@ Install and configure (AI agents: follow INSTALL.md):
                                   SeaTalk tools. Safe to run again; exits 0 done, 3 waiting on
                                   someone, 1 on an error.
       --replace-running           Stop a connector already running outside the service
+      --allow-autostart           Windows: the user agreed to a sign-in startup entry
       --no-service                Do not install the launchd service (for testing)
   orca-seatalk secret set [--stdin] | status | delete
                                   The App Secret in the config file (set asks in a hidden
@@ -52,12 +53,13 @@ type Args = {
   allow: string[];
   noService: boolean;
   replaceRunning: boolean;
+  allowAutostart: boolean;
   purge: boolean;
   stdin: boolean;
 };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, purge: false, stdin: false };
+  const args: Args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, allowAutostart: false, purge: false, stdin: false };
   const value = (i: number, flag: string): string => {
     const v = argv[i];
     if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
@@ -76,6 +78,7 @@ function parseArgs(argv: string[]): Args {
       case "--json": args.json = true; break;
       case "--no-service": args.noService = true; break;
       case "--replace-running": args.replaceRunning = true; break;
+      case "--allow-autostart": args.allowAutostart = true; break;
       case "--purge": args.purge = true; break;
       case "--stdin": args.stdin = true; break;
       case "-h":
@@ -171,6 +174,11 @@ async function main(): Promise<void> {
   const [cmd = "help", ...rest] = args.command;
   switch (cmd) {
     case "start":
+      // Windows has no service manager to keep stderr: log to the file launchd uses on macOS.
+      if (process.platform === "win32") {
+        logToFile(logPath(defaultDataDir()));
+        logCrashes();
+      }
       await start(loadConfig());
       return;
     case "mcp": {
@@ -185,6 +193,7 @@ async function main(): Promise<void> {
         allow: args.allow,
         service: !args.noService,
         replaceRunning: args.replaceRunning,
+        allowAutostart: args.allowAutostart,
         json: args.json,
       });
       return;

@@ -13,21 +13,38 @@ export class OrcaCliError extends Error {
   }
 }
 
-/** Finds the `orca` CLI: explicit path, then PATH, then the macOS app bundle. */
-export function findOrcaBin(explicit?: string): string {
-  if (explicit) return explicit;
-  const exe = process.platform === "win32" ? "orca.cmd" : "orca";
-  for (const dir of (process.env.PATH ?? "").split(path.delimiter)) {
-    if (!dir) continue;
-    const candidate = path.join(dir, exe);
-    if (fs.existsSync(candidate)) return candidate;
+/** Where Orca keeps its `orca` CLI inside the app: the macOS bundle, or on Windows
+ *  `<install dir>\resources\bin\orca.exe` for a per-user or a per-machine install. */
+export function bundledOrcaBins(platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): string[] {
+  if (platform === "win32") {
+    const w = path.win32;
+    return [env.LOCALAPPDATA && w.join(env.LOCALAPPDATA, "Programs", "Orca"), env.ProgramFiles && w.join(env.ProgramFiles, "Orca")]
+      .filter((d): d is string => Boolean(d))
+      .map((d) => w.join(d, "resources", "bin", "orca.exe"));
   }
-  const bundled = [
+  return [
     "/Applications/Orca.app/Contents/Resources/bin/orca",
     path.join(os.homedir(), "Applications/Orca.app/Contents/Resources/bin/orca"),
   ];
-  for (const candidate of bundled) {
-    if (fs.existsSync(candidate)) return candidate;
+}
+
+/** Finds the `orca` CLI: explicit path, then PATH, then inside the Orca app. */
+export function findOrcaBin(
+  explicit?: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (p: string) => boolean = fs.existsSync,
+): string {
+  if (explicit) return explicit;
+  const p = platform === "win32" ? path.win32 : path.posix;
+  const exe = platform === "win32" ? "orca.exe" : "orca";
+  for (const dir of (env.PATH ?? env.Path ?? "").split(p.delimiter)) {
+    if (!dir) continue;
+    const candidate = p.join(dir, exe);
+    if (exists(candidate)) return candidate;
+  }
+  for (const candidate of bundledOrcaBins(platform, env)) {
+    if (exists(candidate)) return candidate;
   }
   throw new OrcaCliError(
     "Cannot find the `orca` CLI. Install Orca (https://orca.dev), or set orca.bin / ORCA_BIN.",

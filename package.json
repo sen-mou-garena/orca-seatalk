@@ -9,6 +9,7 @@
   },
   "files": [
     "bin/orca-seatalk",
+    "bin/orca-seatalk.cmd",
     "dist/orca-seatalk.mjs",
     "config.example.json",
     "README.md",
