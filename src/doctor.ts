@@ -8,7 +8,7 @@ import { SeaTalkClient } from "./seatalk/client.ts";
 import { launcherPath, logPath, otherConnectors, serviceLabel, serviceStatus } from "./service.ts";
 import { readRawConfig, real, runtimeName, section } from "./setup.ts";
 import { VERSION } from "./version.ts";
-import { autostartCommand, readAutostart, runningConnector } from "./windows.ts";
+import { optOutPath, autostartCommand, readAutostart, runningConnector } from "./windows.ts";
 
 type Check = { name: string; status: "ok" | "warn" | "fail" | "info"; detail: string; fix?: string };
 
@@ -112,7 +112,8 @@ export async function runDoctor(o: { json: boolean; service?: boolean }): Promis
     const pid = runningConnector(cfg?.dataDir ?? home);
     if (pid !== null) add({ name: "service", status: "ok", detail: `connector running (pid ${pid}), log ${logPath(home)}` });
     else add({ name: "service", status: "fail", detail: "the connector is not running", fix: `Run \`${launcher} setup\` (or \`${launcher} start\`); if it stops again, read ${logPath(home)}.` });
-    if (entry === null) add({ name: "autostart", status: "warn", detail: `no startup entry "${label}": the connector will not start when you sign in`, fix: `Run \`${launcher} setup\`.` });
+    if (entry === null && fs.existsSync(optOutPath(home))) add({ name: "autostart", status: "info", detail: "sign-in startup disabled by choice" });
+    else if (entry === null) add({ name: "autostart", status: "warn", detail: `no startup entry "${label}": the connector will not start when you sign in`, fix: `Run \`${launcher} setup\`.` });
     else if (entry !== autostartCommand(launcher)) add({ name: "autostart", status: "warn", detail: `the startup entry "${label}" runs \`${entry}\`, not this checkout`, fix: `Run \`${launcher} setup --allow-autostart\`.` });
     else add({ name: "autostart", status: "ok", detail: `startup entry "${label}"` });
   }

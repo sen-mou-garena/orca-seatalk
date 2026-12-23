@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runningConnector } from "./windows.ts";
 import { Bridge } from "./bridge.ts";
 import { defaultDataDir, loadConfig, type Config } from "./config.ts";
 import { errorText, logCrashes, logger, logToFile } from "./log.ts";
@@ -21,8 +22,9 @@ Install and configure (AI agents: follow INSTALL.md):
                                   SeaTalk tools. Safe to run again; exits 0 done, 3 waiting on
                                   someone, 1 on an error.
       --replace-running           Stop a connector already running outside the service
-      --allow-autostart           Windows: the user agreed to a sign-in startup entry
-      --no-service                Do not install the launchd service (for testing)
+      --allow-autostart           Windows: start at sign-in (default answer: yes)
+      --no-autostart              Windows: start now only, remember this choice
+      --no-service                Skip service setup and startup
   orca-seatalk secret set [--stdin] | status | delete
                                   The App Secret in the config file (set asks in a hidden
                                   prompt, or a dialog when there is no terminal)
@@ -53,13 +55,14 @@ type Args = {
   allow: string[];
   noService: boolean;
   replaceRunning: boolean;
-  allowAutostart: boolean;
+  allowAutostart?: boolean;
+  login?: boolean;
   purge: boolean;
   stdin: boolean;
 };
 
 function parseArgs(argv: string[]): Args {
-  const args: Args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, allowAutostart: false, purge: false, stdin: false };
+  const args: Args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, purge: false, stdin: false };
   const value = (i: number, flag: string): string => {
     const v = argv[i];
     if (v === undefined || v.startsWith("--")) throw new Error(`${flag} needs a value`);
@@ -78,7 +81,15 @@ function parseArgs(argv: string[]): Args {
       case "--json": args.json = true; break;
       case "--no-service": args.noService = true; break;
       case "--replace-running": args.replaceRunning = true; break;
-      case "--allow-autostart": args.allowAutostart = true; break;
+      case "--login": args.login = true; break;
+      case "--allow-autostart":
+      case "--no-autostart": {
+        if (inline !== undefined) throw new Error(`${flag} takes no value`);
+        const enabled = flag === "--allow-autostart";
+        if (args.allowAutostart === !enabled) throw new Error("Conflicting autostart options");
+        args.allowAutostart = enabled;
+        break;
+      }
       case "--purge": args.purge = true; break;
       case "--stdin": args.stdin = true; break;
       case "-h":
@@ -91,17 +102,35 @@ function parseArgs(argv: string[]): Args {
   return args;
 }
 
-async function start(cfg: Config): Promise<void> {
+async function start(cfg: Config, login = false): Promise<void> {
   const log = logger("main");
   const orca = new OrcaCli(findOrcaBin(cfg.orca.bin));
-  const status = await orca.status().catch((err) => {
-    throw new Error(`Orca is not reachable (${errorText(err)}). Start Orca (or run \`orca open\`) first.`);
-  });
-  if (status.runtime && status.runtime.reachable === false) {
-    throw new Error("Orca's runtime is not reachable. Start Orca (or run `orca open`) first.");
+  if (process.platform === "win32") {
+    if (runningConnector(cfg.dataDir) !== null) throw new Error("The connector is already running.");
+    process.once("exit", writeConnectorMarker(cfg.dataDir));
   }
+  const checkRuntime = async () => {
+    const status = await orca.status().catch((err) => {
+      throw new Error(`Orca is not reachable (${errorText(err)}). Start Orca (or run \`orca open\`) first.`);
+    });
+    if (status.runtime && status.runtime.reachable === false) {
+      throw new Error("Orca's runtime is not reachable. Start Orca (or run `orca open`) first.");
+    }
+    return status;
+  };
   const client = new SeaTalkClient(cfg.seatalk.appId, cfg.seatalk.appSecret);
-  await client.getAccessToken();
+  let status;
+  for (let delay = 2000; ; delay = Math.min(60000, delay * 2)) {
+    try {
+      status = await checkRuntime();
+      await client.getAccessToken();
+      break;
+    } catch (err) {
+      if (!login) throw err;
+      log.warn("waiting for Orca and SeaTalk after sign-in", { error: errorText(err), delay });
+      await new Promise(resolve => setTimeout(resolve, delay));
+    }
+  }
   const bot = await resolveBot(orca, cfg.orca.bot);
   if (bot.paused) log.warn("the Orca bot is paused; it will not answer until resumed", { bot: bot.name });
 
@@ -131,8 +160,7 @@ async function start(cfg: Config): Promise<void> {
     log.info("SIGHUP: re-reading sessions");
     store.reload();
   });
-  const removeMarker = writeConnectorMarker(cfg.dataDir);
-  process.once("exit", removeMarker);
+  if (process.platform !== "win32") process.once("exit", writeConnectorMarker(cfg.dataDir));
 
   log.info("starting", {
     bot: bot.name,
@@ -179,7 +207,7 @@ async function main(): Promise<void> {
         logToFile(logPath(defaultDataDir()));
         logCrashes();
       }
-      await start(loadConfig());
+      await start(loadConfig(), process.platform === "win32" && args.login);
       return;
     case "mcp": {
       const cfg = loadConfig();

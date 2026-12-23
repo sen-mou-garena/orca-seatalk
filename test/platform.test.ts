@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { logger, logToFile } from "../src/log.ts";
 import { bundledOrcaBins, findOrcaBin } from "../src/orca/orca-cli.ts";
 import { launcherPath } from "../src/service.ts";
-import { autostartCommand, isConnectorCommandLine, psQuote } from "../src/windows.ts";
+import { startupChoice, parseStartupAnswer, autostartCommand, isConnectorCommandLine, psQuote } from "../src/windows.ts";
 
 // macOS behaviour that Windows support must leave exactly as it was.
 
@@ -52,7 +52,7 @@ test("Windows: orca.exe is found on PATH, then in a per-user, then a per-machine
 test("Windows: the startup entry runs the launcher through a headless conhost", () => {
   assert.equal(
     autostartCommand("C:\\Users\\张 三\\.orca-seatalk\\app\\bin\\orca-seatalk.cmd", "C:\\WINDOWS"),
-    '"C:\\WINDOWS\\System32\\conhost.exe" --headless "C:\\Users\\张 三\\.orca-seatalk\\app\\bin\\orca-seatalk.cmd" start',
+    '"C:\\WINDOWS\\System32\\conhost.exe" --headless "C:\\WINDOWS\\System32\\cmd.exe" /d /s /c ""C:\\Users\\张 三\\.orca-seatalk\\app\\bin\\orca-seatalk.cmd" start --login"',
   );
 });
 
@@ -85,4 +85,21 @@ test("the log file rotates to <file>.1 once it passes its size limit", () => {
     process.stderr.write = stderr;
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("Windows: new and legacy shortcut-only installs need an answer, Enter selects yes", () => {
+  assert.equal(startupChoice(undefined, null, false), undefined);
+  assert.equal(parseStartupAnswer(""), true);
+  assert.equal(parseStartupAnswer(" Y "), true);
+  assert.equal(parseStartupAnswer("no"), false);
+  assert.equal(parseStartupAnswer("否"), false);
+  assert.equal(parseStartupAnswer("maybe"), undefined);
+});
+
+test("Windows: updates preserve a previous choice and explicit flags override it", () => {
+  assert.equal(startupChoice(undefined, null, true), false);
+  assert.equal(startupChoice(undefined, "old command", false), true);
+  assert.equal(startupChoice(true, null, true), true);
+  assert.equal(startupChoice(false, "old command", false), false);
+  assert.equal(isConnectorCommandLine('Orca.exe "C:\\app\\orca-seatalk.mjs" start --login'), true);
 });

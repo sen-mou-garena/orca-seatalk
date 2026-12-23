@@ -1,6 +1,6 @@
 # orca-seatalk
 
-> **AI agents installing this:** follow [INSTALL.md](INSTALL.md). On **Windows (Early Beta)**, skip the sign-in startup step and follow the [first Windows install](INSTALL.md#first-windows-install) instructions.
+> **AI agents installing this:** follow [INSTALL.md](INSTALL.md). On **Windows (Early Beta)**, follow the [Windows setup and update instructions](INSTALL.md#on-windows).
 
 A SeaTalk connector for [Orca](https://orca.dev) bots. People message your SeaTalk bot app (DM, group @mention, or thread) and an Orca bot on your computer answers. This project is modeled on [openclaw-seatalk](https://github.com/lf4096/openclaw-seatalk).
 
@@ -70,19 +70,24 @@ On macOS, `setup` installs the launchd agent `dev.orca-seatalk`. It starts at lo
 
 ### Windows (Early Beta)
 
-On first install, your coding agent creates an **Orca SeaTalk** desktop shortcut and launches the connector for you. Keep its window open. **After restarting your computer, open Orca and double-click the shortcut to start the connector again.** If the connector crashes, use the same shortcut to restart it.
+On first install or when upgrading from a shortcut-only version, `setup` asks whether to start the connector when you sign in to Windows. Press **Enter** for **Yes** (default) or type **N** for **No**. Both choices start the connector in the background now. Later updates remember your choice.
 
-Installing by hand? Use the [Windows commands](INSTALL.md#on-windows) and skip the sign-in startup step. Pass `--no-service` to each `setup` command to skip the sign-in prompt and finish configuration. Create a desktop shortcut named **Orca SeaTalk** with this target (adjust the path if you cloned elsewhere):
+- **Yes** — the connector starts at sign-in and waits for Orca to be ready. Open Orca as usual.
+- **No** — after restarting your computer, open Orca and double-click **Orca SeaTalk** on your desktop. Keep the shortcut's console window open.
+
+To change your choice, run `orca-seatalk.cmd setup --allow-autostart` or `orca-seatalk.cmd setup --no-autostart`. If the connector exits, use the desktop shortcut to restart it.
+
+Your coding agent creates the shortcut during installation. Installing by hand? Use the [Windows commands](INSTALL.md#on-windows). Create a desktop shortcut named **Orca SeaTalk** with this target (adjust the path if you cloned elsewhere):
 
 ```text
 "%USERPROFILE%\.orca-seatalk\app\bin\orca-seatalk.cmd" start
 ```
 
-Double-click the shortcut once to start the connector, then run `orca-seatalk.cmd doctor`.
+To verify the installation, run `orca-seatalk.cmd doctor`.
 
 ## Configure
 
-`setup` covers the usual settings. For the rest, edit `~/.orca-seatalk/config.json` and restart the connector. On macOS, run `setup` again. On Windows, close the connector window and reopen it from the desktop shortcut.
+`setup` covers the usual settings. For the rest, edit `~/.orca-seatalk/config.json` and restart the connector. Run `setup` again on either platform.
 
 Everything, App Secret included, lives in that one file (mode 0600); `orca-seatalk secret set` writes the secret there after SeaTalk accepts it. See [`config.example.json`](config.example.json) for every option.
 

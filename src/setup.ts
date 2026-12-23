@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -16,7 +17,7 @@ import {
   serviceStatus,
   uninstallService,
 } from "./service.ts";
-import { autostartCommand, isAlive, readAutostart, runningConnector, startConnector, stopConnector, writeAutostart } from "./windows.ts";
+import { optOutPath, parseStartupAnswer, removeAutostart, startupChoice, autostartCommand, isAlive, readAutostart, runningConnector, startConnector, stopConnector, writeAutostart } from "./windows.ts";
 
 /** What a SeaTalk bot app needs before the connector can use it. */
 export const SEATALK_APP_STEPS = [
@@ -284,7 +285,7 @@ export async function runSetup(o: SetupOptions): Promise<number> {
   if (!o.service) {
     r.skip("service", "--no-service: start it with `orca-seatalk start`");
   } else if (process.platform === "win32") {
-    const code = await windowsService(r, { home, dataDir: cfg.dataDir, launcher, allowAutostart: o.allowAutostart === true });
+    const code = await windowsService(r, { home, dataDir: cfg.dataDir, launcher, allowAutostart: o.allowAutostart, json: o.json });
     if (code !== null) return code;
   } else if (process.platform !== "darwin") {
     r.skip("service", "launchd is macOS only: run `orca-seatalk start` under your own supervisor");
@@ -347,7 +348,7 @@ export async function runSetup(o: SetupOptions): Promise<number> {
  *  code to end setup with, or null to go on. */
 async function windowsService(
   r: Reporter,
-  o: { home: string; dataDir: string; launcher: string; allowAutostart: boolean },
+  o: { home: string; dataDir: string; launcher: string; allowAutostart?: boolean; json: boolean },
 ): Promise<number | null> {
   const label = serviceLabel(o.home);
   const log = logPath(o.home);
@@ -363,26 +364,35 @@ async function windowsService(
       return r.fail("service", "autostart_failed", `could not read the startup entries: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
     }
     const desired = autostartCommand(o.launcher);
-    if (current === null && !o.allowAutostart) {
-      r.wait(
-        "service",
-        "input",
-        `To keep the connector running, setup adds a startup entry "${label}" that starts it whenever the user signs in to Windows. ` +
-          "It needs no administrator rights and shows in Settings > Apps > Startup, where it can be turned off. Ask the user whether to add it.",
-        "With their yes, run setup again with --allow-autostart. Without it, run setup again with --no-service and start the connector by hand: `orca-seatalk start`.",
-      );
-      r.emit({ event: "result", ok: false, waiting: ["service"], detail: "waiting on: service" });
+    const disabled = optOutPath(o.home);
+    let choice = startupChoice(o.allowAutostart, current, fs.existsSync(disabled));
+    const question = "Start Orca SeaTalk automatically when you sign in to Windows? [Y/n]";
+    if (choice === undefined && !o.json && process.stdin.isTTY) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        while (choice === undefined) choice = parseStartupAnswer(await rl.question(question + " "));
+      } finally {
+        rl.close();
+      }
+    }
+    if (choice === undefined) {
+      r.wait("autostart", "input", question + " Yes is the default. Either choice starts the connector now.",
+        "Ask the user, then rerun setup with --allow-autostart for yes or --no-autostart for no.");
+      r.emit({ event: "result", ok: false, waiting: ["autostart"], detail: "waiting on: autostart" });
       return 3;
     }
-    if (current !== desired) {
-      try {
-        writeAutostart(label, desired);
-      } catch (err) {
-        return r.fail("service", "autostart_failed", `could not add the startup entry: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
+    try {
+      if (choice) {
+        if (current !== desired) writeAutostart(label, desired);
+        fs.rmSync(disabled, { force: true });
+        note = `startup entry ${label}; `;
+      } else {
+        if (current !== null) removeAutostart(label);
+        fs.writeFileSync(disabled, "disabled\n");
+        note = "sign-in startup disabled; ";
       }
-      note = current === null ? `added startup entry ${label}; ` : `updated startup entry ${label}; `;
-    } else {
-      note = `startup entry ${label}; `;
+    } catch (err) {
+      return r.fail("service", "autostart_failed", errorText(err), "Check PowerShell and data directory permissions, then rerun setup.");
     }
   }
   const running = runningConnector(o.dataDir);

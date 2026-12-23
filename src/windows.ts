@@ -28,7 +28,26 @@ function powershell(script: string): string {
 /** The Run entry's command: conhost --headless starts the launcher without showing a console
  *  window at every sign-in. */
 export function autostartCommand(launcher: string, systemRoot = process.env.SystemRoot ?? "C:\\Windows"): string {
-  return `"${path.win32.join(systemRoot, "System32", "conhost.exe")}" --headless "${launcher}" start`;
+  return `"${path.win32.join(systemRoot, "System32", "conhost.exe")}" --headless "${path.win32.join(systemRoot, "System32", "cmd.exe")}" /d /s /c ""${launcher}" start --login"`;
+}
+
+export function optOutPath(home: string): string {
+  return path.join(home, "windows-autostart.disabled");
+}
+
+export function startupChoice(explicit: boolean | undefined, current: string | null, declined: boolean): boolean | undefined {
+  return explicit ?? (current !== null ? true : declined ? false : undefined);
+}
+
+export function parseStartupAnswer(answer: string): boolean | undefined {
+  const value = answer.trim().toLowerCase();
+  if (["", "y", "yes", "是"].includes(value)) return true;
+  if (["n", "no", "否"].includes(value)) return false;
+  return undefined;
+}
+
+export function removeAutostart(name: string): void {
+  powershell(`Remove-ItemProperty -Path ${psQuote(RUN_KEY)} -Name ${psQuote(name)}`);
 }
 
 export function readAutostart(name: string): string | null {

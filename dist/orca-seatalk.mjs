@@ -11048,12 +11048,297 @@ var require_websocket_server = __commonJS({
   }
 });
 
+// src/windows.ts
+import { execFileSync as execFileSync2, spawn } from "node:child_process";
+import * as fs2 from "node:fs";
+import * as path2 from "node:path";
+
+// src/service.ts
+import { execFileSync } from "node:child_process";
+import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
+var BASE_LABEL = "dev.orca-seatalk";
+var DEFAULT_HOME = path.join(os.homedir(), ".orca-seatalk");
+function launcherPath(platform = process.platform) {
+  const fromEnv = process.env.ORCA_SEATALK_LAUNCHER;
+  if (fromEnv) return fromEnv;
+  const name = platform === "win32" ? "orca-seatalk.cmd" : "orca-seatalk";
+  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", name);
+}
+function serviceLabel(home) {
+  if (path.resolve(home) === DEFAULT_HOME) return BASE_LABEL;
+  return `${BASE_LABEL}.${crypto.createHash("sha1").update(path.resolve(home)).digest("hex").slice(0, 8)}`;
+}
+function plistPath(label) {
+  return path.join(os.homedir(), "Library", "LaunchAgents", `${label}.plist`);
+}
+function logPath(home) {
+  return path.join(home, "logs", "connector.log");
+}
+function xml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+function renderPlist(opts) {
+  const env = { PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
+  if (path.resolve(opts.home) !== DEFAULT_HOME) env.ORCA_SEATALK_HOME = opts.home;
+  const envXml = Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}</string>`).join("\n");
+  const log = xml(logPath(opts.home));
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>${xml(opts.label)}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>${xml(opts.launcher)}</string>
+    <string>start</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+${envXml}
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>30</integer>
+  <key>StandardOutPath</key><string>${log}</string>
+  <key>StandardErrorPath</key><string>${log}</string>
+</dict>
+</plist>
+`;
+}
+function domain() {
+  return `gui/${process.getuid?.() ?? 501}`;
+}
+function serviceStatus(label) {
+  const installed = fs.existsSync(plistPath(label));
+  let out;
+  try {
+    out = execFileSync("launchctl", ["print", `${domain()}/${label}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  } catch {
+    return { installed, loaded: false, running: false };
+  }
+  const pid = /^\s*pid = (\d+)/m.exec(out)?.[1];
+  const state = /^\s*state = (\S+)/m.exec(out)?.[1];
+  const lastExit = /^\s*last exit code = (.+)$/m.exec(out)?.[1]?.trim();
+  return { installed, loaded: true, running: state === "running", pid: pid ? Number(pid) : void 0, lastExit };
+}
+async function installService(opts) {
+  const label = serviceLabel(opts.home);
+  const plist = plistPath(label);
+  fs.mkdirSync(path.dirname(plist), { recursive: true });
+  fs.mkdirSync(path.dirname(logPath(opts.home)), { recursive: true, mode: 448 });
+  fs.writeFileSync(plist, renderPlist({ label, launcher: opts.launcher, home: opts.home }), { mode: 420 });
+  bootout(label);
+  for (let i = 0; i < 40 && serviceStatus(label).loaded; i++) await sleep(250);
+  let lastError = "";
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      execFileSync("launchctl", ["bootstrap", domain(), plist], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
+      return { label, plist, log: logPath(opts.home) };
+    } catch (err) {
+      lastError = String(err.stderr ?? err).trim();
+      if (serviceStatus(label).loaded) return { label, plist, log: logPath(opts.home) };
+      await sleep(1e3);
+    }
+  }
+  throw new Error(`launchctl bootstrap ${label} failed: ${lastError}`);
+}
+function uninstallService(home) {
+  const label = serviceLabel(home);
+  const plist = plistPath(label);
+  const was = fs.existsSync(plist);
+  bootout(label);
+  fs.rmSync(plist, { force: true });
+  return was;
+}
+var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function bootout(label) {
+  try {
+    execFileSync("launchctl", ["bootout", `${domain()}/${label}`], { stdio: "ignore" });
+  } catch {
+  }
+}
+function otherConnectors(except) {
+  let out;
+  try {
+    out = execFileSync("ps", ["-Ao", "pid=,command="], { encoding: "utf8" });
+  } catch {
+    return [];
+  }
+  const found = [];
+  for (const line of out.split("\n")) {
+    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const command = m[2];
+    if (pid === process.pid || except.includes(pid)) continue;
+    if (/(orca-seatalk(\.mjs)?|dist\/cli\.js|src\/cli\.ts) start\b/.test(command) && !/\bgrep\b/.test(command)) {
+      found.push({ pid, command });
+    }
+  }
+  return found;
+}
+function connectorMarkerPath(dataDir) {
+  return path.join(dataDir, "connector.json");
+}
+function writeConnectorMarker(dataDir) {
+  const file2 = connectorMarkerPath(dataDir);
+  try {
+    fs.mkdirSync(dataDir, { recursive: true, mode: 448 });
+    fs.writeFileSync(file2, JSON.stringify({ pid: process.pid, sighup: ["reload-sessions"] }) + "\n", { mode: 384 });
+  } catch {
+  }
+  return () => {
+    try {
+      const m = JSON.parse(fs.readFileSync(file2, "utf8"));
+      if (m.pid === process.pid) fs.rmSync(file2, { force: true });
+    } catch {
+    }
+  };
+}
+function markedPid(dataDir) {
+  try {
+    const m = JSON.parse(fs.readFileSync(connectorMarkerPath(dataDir), "utf8"));
+    return typeof m.pid === "number" && Array.isArray(m.sighup) && m.sighup.includes("reload-sessions") ? m.pid : null;
+  } catch {
+    return null;
+  }
+}
+function signalSessionsReload(home, dataDir) {
+  const pid = markedPid(dataDir);
+  if (pid === null) return "no running connector that reloads on SIGHUP";
+  if (process.platform === "win32") return `connector pid ${pid} re-reads sessions.json before its next message`;
+  if (process.platform === "darwin") {
+    const label = serviceLabel(home);
+    const st = serviceStatus(label);
+    if (st.running && st.pid === pid) {
+      try {
+        execFileSync("launchctl", ["kill", "SIGHUP", `${domain()}/${label}`], { stdio: "ignore" });
+        return `signalled launchd ${label} (pid ${pid}) to reload`;
+      } catch {
+      }
+    }
+  }
+  if (!otherConnectors([process.pid]).some((c) => c.pid === pid)) return "no running connector that reloads on SIGHUP";
+  try {
+    process.kill(pid, "SIGHUP");
+    return `signalled connector pid ${pid} to reload`;
+  } catch (err) {
+    return `could not signal connector pid ${pid}: ${String(err)}`;
+  }
+}
+
+// src/windows.ts
+var RUN_KEY = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+function psQuote(s) {
+  return `'${s.replace(/'/g, "''")}'`;
+}
+function powershell(script) {
+  const full = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ErrorActionPreference = 'Stop'
+${script}`;
+  return execFileSync2(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(full, "utf16le").toString("base64")],
+    { encoding: "utf8", windowsHide: true, timeout: 3e4, stdio: ["ignore", "pipe", "pipe"] }
+  ).trim();
+}
+function autostartCommand(launcher, systemRoot = process.env.SystemRoot ?? "C:\\Windows") {
+  return `"${path2.win32.join(systemRoot, "System32", "conhost.exe")}" --headless "${path2.win32.join(systemRoot, "System32", "cmd.exe")}" /d /s /c ""${launcher}" start --login"`;
+}
+function optOutPath(home) {
+  return path2.join(home, "windows-autostart.disabled");
+}
+function startupChoice(explicit, current, declined) {
+  return explicit ?? (current !== null ? true : declined ? false : void 0);
+}
+function parseStartupAnswer(answer) {
+  const value = answer.trim().toLowerCase();
+  if (["", "y", "yes", "\u662F"].includes(value)) return true;
+  if (["n", "no", "\u5426"].includes(value)) return false;
+  return void 0;
+}
+function removeAutostart(name) {
+  powershell(`Remove-ItemProperty -Path ${psQuote(RUN_KEY)} -Name ${psQuote(name)}`);
+}
+function readAutostart(name) {
+  const out = powershell(
+    `$p = Get-ItemProperty -Path ${psQuote(RUN_KEY)} -ErrorAction SilentlyContinue
+if ($p -and $p.PSObject.Properties[${psQuote(name)}]) { $p.PSObject.Properties[${psQuote(name)}].Value }`
+  );
+  return out || null;
+}
+function writeAutostart(name, command) {
+  powershell(
+    `New-ItemProperty -Path ${psQuote(RUN_KEY)} -Name ${psQuote(name)} -Value ${psQuote(command)} -PropertyType String -Force | Out-Null`
+  );
+}
+function isConnectorCommandLine(commandLine) {
+  return /(orca-seatalk\.mjs|[\\/]src[\\/]cli\.ts)"?\s+start(\s|$)/i.test(commandLine);
+}
+function commandLineOf(pid) {
+  try {
+    return powershell(`$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"
+if ($p) { $p.CommandLine }`) || null;
+  } catch {
+    return null;
+  }
+}
+function runningConnector(dataDir) {
+  let pid;
+  try {
+    pid = JSON.parse(fs2.readFileSync(connectorMarkerPath(dataDir), "utf8")).pid;
+  } catch {
+    return null;
+  }
+  if (typeof pid !== "number" || !isAlive(pid)) return null;
+  const commandLine = commandLineOf(pid);
+  return commandLine && isConnectorCommandLine(commandLine) ? pid : null;
+}
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err.code === "EPERM";
+  }
+}
+var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
+async function stopConnector(pid, dataDir) {
+  try {
+    execFileSync2("taskkill", ["/PID", String(pid), "/F"], { windowsHide: true, stdio: "ignore" });
+  } catch {
+  }
+  for (let i = 0; i < 40 && isAlive(pid); i++) await sleep2(250);
+  if (isAlive(pid)) return false;
+  try {
+    const m = JSON.parse(fs2.readFileSync(connectorMarkerPath(dataDir), "utf8"));
+    if (m.pid === pid) fs2.rmSync(connectorMarkerPath(dataDir), { force: true });
+  } catch {
+  }
+  return true;
+}
+function startConnector(launcher) {
+  const child = spawn(process.execPath, [process.argv[1], "start"], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ORCA_SEATALK_LAUNCHER: launcher },
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true
+  });
+  child.unref();
+  if (child.pid === void 0) throw new Error("the connector process did not start");
+  return child.pid;
+}
+
 // src/bridge.ts
-import * as path6 from "node:path";
+import * as path8 from "node:path";
 
 // src/log.ts
-import * as fs from "node:fs";
-import * as path from "node:path";
+import * as fs3 from "node:fs";
+import * as path3 from "node:path";
 var ORDER = { debug: 10, info: 20, warn: 30, error: 40 };
 function threshold() {
   const env = (process.env.ORCA_SEATALK_LOG_LEVEL ?? "info").toLowerCase();
@@ -11074,22 +11359,22 @@ function write(level, scope, msg, fields) {
   if (sink) {
     try {
       if (sink.size > sink.maxBytes) rotate(sink);
-      sink.size += fs.writeSync(sink.fd, text);
+      sink.size += fs3.writeSync(sink.fd, text);
     } catch {
     }
   }
 }
 var sink = null;
 function rotate(s) {
-  fs.closeSync(s.fd);
-  fs.renameSync(s.file, `${s.file}.1`);
-  s.fd = fs.openSync(s.file, "a", 384);
+  fs3.closeSync(s.fd);
+  fs3.renameSync(s.file, `${s.file}.1`);
+  s.fd = fs3.openSync(s.file, "a", 384);
   s.size = 0;
 }
 function logToFile(file2, maxBytes = 10 * 1024 * 1024) {
-  fs.mkdirSync(path.dirname(file2), { recursive: true, mode: 448 });
-  const fd = fs.openSync(file2, "a", 384);
-  sink = { file: file2, fd, size: fs.fstatSync(fd).size, maxBytes };
+  fs3.mkdirSync(path3.dirname(file2), { recursive: true, mode: 448 });
+  const fd = fs3.openSync(file2, "a", 384);
+  sink = { file: file2, fd, size: fs3.fstatSync(fd).size, maxBytes };
 }
 function logCrashes() {
   const crash = (kind) => (err) => {
@@ -11112,16 +11397,16 @@ function errorText(err) {
 }
 
 // src/orca/bot-sessions.ts
-import * as fs2 from "node:fs";
-import * as os from "node:os";
-import * as path2 from "node:path";
+import * as fs4 from "node:fs";
+import * as os2 from "node:os";
+import * as path4 from "node:path";
 var SessionStore = class {
   file;
   data = { version: 1, bot: null, sessions: {} };
   /** Stamp of the file as this process last saw it; null when it did not exist. */
   stamp = null;
   constructor(dataDir) {
-    this.file = path2.join(dataDir, "sessions.json");
+    this.file = path4.join(dataDir, "sessions.json");
     this.reload();
   }
   /** Re-reads sessions.json now (the connector does this on SIGHUP). */
@@ -11131,7 +11416,7 @@ var SessionStore = class {
     let bot = this.data.bot;
     if (stamp !== null) {
       try {
-        const raw = JSON.parse(fs2.readFileSync(this.file, "utf8"));
+        const raw = JSON.parse(fs4.readFileSync(this.file, "utf8"));
         if (raw && raw.version === 1 && raw.sessions && typeof raw.sessions === "object") {
           sessions = raw.sessions;
           bot = raw.bot ?? null;
@@ -11197,7 +11482,7 @@ var SessionStore = class {
   }
   fileStamp() {
     try {
-      const st = fs2.statSync(this.file, { bigint: true });
+      const st = fs4.statSync(this.file, { bigint: true });
       return `${st.ino}:${st.size}:${st.mtimeNs}`;
     } catch {
       return null;
@@ -11205,10 +11490,10 @@ var SessionStore = class {
   }
   save() {
     try {
-      fs2.mkdirSync(path2.dirname(this.file), { recursive: true });
+      fs4.mkdirSync(path4.dirname(this.file), { recursive: true });
       const tmp = `${this.file}.${process.pid}.tmp`;
-      fs2.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 384 });
-      fs2.renameSync(tmp, this.file);
+      fs4.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 384 });
+      fs4.renameSync(tmp, this.file);
       this.stamp = this.fileStamp();
     } catch (err) {
       logger("sessions").error("save failed", { err: errorText(err) });
@@ -11234,20 +11519,20 @@ async function resolveBot(orca, nameOrId) {
   return { ...bot, home };
 }
 function botsRoot() {
-  return path2.join(process.env.ORCA_HOME ?? path2.join(os.homedir(), ".orca"), "bots");
+  return path4.join(process.env.ORCA_HOME ?? path4.join(os2.homedir(), ".orca"), "bots");
 }
 function findBotHome(botId) {
   const root = botsRoot();
   let dirs;
   try {
-    dirs = fs2.readdirSync(root);
+    dirs = fs4.readdirSync(root);
   } catch {
     return null;
   }
   for (const dir of dirs) {
     try {
-      const meta3 = JSON.parse(fs2.readFileSync(path2.join(root, dir, "bot.json"), "utf8"));
-      if (meta3.id === botId) return path2.join(root, dir);
+      const meta3 = JSON.parse(fs4.readFileSync(path4.join(root, dir, "bot.json"), "utf8"));
+      if (meta3.id === botId) return path4.join(root, dir);
     } catch {
     }
   }
@@ -11307,9 +11592,9 @@ var BotSessions = class {
 
 // src/orca/orca-cli.ts
 import { execFile } from "node:child_process";
-import * as fs3 from "node:fs";
-import * as os2 from "node:os";
-import * as path3 from "node:path";
+import * as fs5 from "node:fs";
+import * as os3 from "node:os";
+import * as path5 from "node:path";
 var OrcaCliError = class extends Error {
   code;
   constructor(message, code) {
@@ -11320,17 +11605,17 @@ var OrcaCliError = class extends Error {
 };
 function bundledOrcaBins(platform = process.platform, env = process.env) {
   if (platform === "win32") {
-    const w = path3.win32;
+    const w = path5.win32;
     return [env.LOCALAPPDATA && w.join(env.LOCALAPPDATA, "Programs", "Orca"), env.ProgramFiles && w.join(env.ProgramFiles, "Orca")].filter((d) => Boolean(d)).map((d) => w.join(d, "resources", "bin", "orca.exe"));
   }
   return [
     "/Applications/Orca.app/Contents/Resources/bin/orca",
-    path3.join(os2.homedir(), "Applications/Orca.app/Contents/Resources/bin/orca")
+    path5.join(os3.homedir(), "Applications/Orca.app/Contents/Resources/bin/orca")
   ];
 }
-function findOrcaBin(explicit, platform = process.platform, env = process.env, exists = fs3.existsSync) {
+function findOrcaBin(explicit, platform = process.platform, env = process.env, exists = fs5.existsSync) {
   if (explicit) return explicit;
-  const p = platform === "win32" ? path3.win32 : path3.posix;
+  const p = platform === "win32" ? path5.win32 : path5.posix;
   const exe = platform === "win32" ? "orca.exe" : "orca";
   for (const dir of (env.PATH ?? env.Path ?? "").split(p.delimiter)) {
     if (!dir) continue;
@@ -11546,8 +11831,8 @@ function isNoReply(text) {
 }
 
 // src/seatalk/outbound.ts
-import * as fs4 from "node:fs/promises";
-import * as path4 from "node:path";
+import * as fs6 from "node:fs/promises";
+import * as path6 from "node:path";
 var TEXT_CHUNK_LIMIT = 4e3;
 var MAX_MEDIA_BYTES = Math.floor(3.75 * 1024 * 1024);
 var IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([".png", ".jpg", ".jpeg", ".gif"]);
@@ -11606,17 +11891,17 @@ async function sendLongText(client, target, text, opts = {}) {
   return ids;
 }
 async function sendLocalFile(client, target, filePath, opts = {}) {
-  const stat2 = await fs4.stat(filePath);
+  const stat2 = await fs6.stat(filePath);
   if (!stat2.isFile()) throw new Error(`Not a file: ${filePath}`);
   if (stat2.size > MAX_MEDIA_BYTES) {
     throw new Error(`File is ${(stat2.size / 1024 / 1024).toFixed(1)} MB; SeaTalk takes up to ~3.75 MB`);
   }
-  const base643 = (await fs4.readFile(filePath)).toString("base64");
-  const ext = path4.extname(filePath).toLowerCase();
+  const base643 = (await fs6.readFile(filePath)).toString("base64");
+  const ext = path6.extname(filePath).toLowerCase();
   if (!opts.asFile && IMAGE_EXTENSIONS.has(ext)) {
     return client.sendImage(target, base643);
   }
-  const name = (opts.filename ?? path4.basename(filePath)).slice(0, 100);
+  const name = (opts.filename ?? path6.basename(filePath)).slice(0, 100);
   return client.sendFile(target, base643, name);
 }
 
@@ -11862,8 +12147,8 @@ function checkAccess(access, msg) {
 
 // src/seatalk/inbound.ts
 import { randomBytes } from "node:crypto";
-import * as fs5 from "node:fs/promises";
-import * as path5 from "node:path";
+import * as fs7 from "node:fs/promises";
+import * as path7 from "node:path";
 function parseInboundEvent(event) {
   switch (event.event_type) {
     case "message_from_bot_subscriber": {
@@ -11926,7 +12211,7 @@ var EXT_BY_TYPE = {
   "application/pdf": ".pdf"
 };
 function safeFilename(name) {
-  const base = path5.basename(name).replace(/[^\w.\- ]+/g, "_").slice(0, 120);
+  const base = path7.basename(name).replace(/[^\w.\- ]+/g, "_").slice(0, 120);
   return base || "file";
 }
 var ContentResolver = class {
@@ -12021,14 +12306,14 @@ var ContentResolver = class {
     try {
       const { buffer, contentType } = await this.client.downloadMedia(url2);
       const day = (/* @__PURE__ */ new Date()).toISOString().slice(0, 10);
-      const dir = path5.join(this.mediaDir, day);
-      await fs5.mkdir(dir, { recursive: true });
+      const dir = path7.join(this.mediaDir, day);
+      await fs7.mkdir(dir, { recursive: true });
       const type = contentType.split(";")[0]?.trim() ?? "application/octet-stream";
       const name = filename ? safeFilename(filename) : `${kind}${EXT_BY_TYPE[type] ?? (kind === "image" ? ".png" : kind === "video" ? ".mp4" : ".bin")}`;
       const id = (messageId ?? `${Date.now()}-${randomBytes(3).toString("hex")}`).replace(/[^\w-]/g, "").slice(0, 40);
       const prefix = index === void 0 ? id : `${id}-${index}`;
-      const file2 = path5.join(dir, `${prefix}-${name}`);
-      await fs5.writeFile(file2, buffer, { mode: 384 });
+      const file2 = path7.join(dir, `${prefix}-${name}`);
+      await fs7.writeFile(file2, buffer, { mode: 384 });
       return { path: file2, contentType: type, kind, filename };
     } catch (err) {
       this.log.warn("media download failed", { kind, err: errorText(err) });
@@ -12134,7 +12419,7 @@ var Bridge = class {
     this.client = opts.client;
     this.orca = opts.orca;
     this.sessions = opts.sessions;
-    this.resolver = new ContentResolver(opts.client, path6.join(opts.cfg.dataDir, "media"), opts.cfg.seatalk.mediaAllowHosts);
+    this.resolver = new ContentResolver(opts.client, path8.join(opts.cfg.dataDir, "media"), opts.cfg.seatalk.mediaAllowHosts);
   }
   /** Called by the gateway for every SeaTalk event; never throws. */
   handleEvent = (event) => {
@@ -12512,9 +12797,9 @@ function findString(obj, keys, depth = 0) {
 }
 
 // src/config.ts
-import * as fs6 from "node:fs";
-import * as os3 from "node:os";
-import * as path7 from "node:path";
+import * as fs8 from "node:fs";
+import * as os4 from "node:os";
+import * as path9 from "node:path";
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -14443,7 +14728,7 @@ __export(regexes_exports, {
   currencyCode: () => currencyCode,
   date: () => date,
   datetime: () => datetime,
-  domain: () => domain,
+  domain: () => domain2,
   duration: () => duration,
   e164: () => e164,
   email: () => email,
@@ -14535,7 +14820,7 @@ var cidrv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:
 var base64 = /^$|^(?:[0-9a-zA-Z+/]{4})*(?:(?:[0-9a-zA-Z+/]{2}==)|(?:[0-9a-zA-Z+/]{3}=))?$/;
 var base64url = /^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-]{2,3})?$/;
 var hostname = /^(?=.{1,253}\.?$)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[-0-9a-zA-Z]{0,61}[0-9a-zA-Z])?)*\.?$/;
-var domain = /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
+var domain2 = /^(?=.{1,253}$)([a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63}$/;
 var httpProtocol = /^https?$/;
 var e164 = /^\+[1-9]\d{6,14}$/;
 var creditCard = /^\d(?:[ -]?\d){11,18}$/;
@@ -30151,7 +30436,7 @@ function url(params) {
 function httpUrl(params) {
   return _url(ZodURL, {
     protocol: httpProtocol,
-    hostname: domain,
+    hostname: domain2,
     ...util_exports.normalizeParams(params)
   });
 }
@@ -32301,16 +32586,16 @@ var ConfigSchema = external_exports.object({
   dataDir: external_exports.string().optional()
 });
 function defaultDataDir() {
-  return process.env.ORCA_SEATALK_HOME ?? path7.join(os3.homedir(), ".orca-seatalk");
+  return process.env.ORCA_SEATALK_HOME ?? path9.join(os4.homedir(), ".orca-seatalk");
 }
 function expandHome(p) {
-  return p.startsWith("~") ? path7.join(os3.homedir(), p.slice(1)) : p;
+  return p.startsWith("~") ? path9.join(os4.homedir(), p.slice(1)) : p;
 }
 function configFile() {
-  return path7.join(defaultDataDir(), "config.json");
+  return path9.join(defaultDataDir(), "config.json");
 }
 function readJson(file2) {
-  const raw = fs6.readFileSync(file2, "utf8");
+  const raw = fs8.readFileSync(file2, "utf8");
   try {
     return JSON.parse(raw);
   } catch (err) {
@@ -32323,7 +32608,7 @@ function section(obj, key) {
 }
 function loadConfig() {
   const file2 = configFile();
-  const configPath = fs6.existsSync(file2) ? file2 : null;
+  const configPath = fs8.existsSync(file2) ? file2 : null;
   const raw = configPath ? readJson(configPath) : {};
   const seatalk = section(raw, "seatalk");
   const orca = section(raw, "orca");
@@ -32346,12 +32631,12 @@ ${issues}`);
 import * as fs10 from "node:fs";
 
 // src/keychain.ts
-import { execFileSync } from "node:child_process";
+import { execFileSync as execFileSync3 } from "node:child_process";
 var SERVICE = "orca-seatalk";
 function readLegacySecret(appId) {
   if (process.platform !== "darwin" || !appId) return null;
   try {
-    const out = execFileSync("security", ["find-generic-password", "-s", SERVICE, "-a", appId, "-w"], {
+    const out = execFileSync3("security", ["find-generic-password", "-s", SERVICE, "-a", appId, "-w"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     });
@@ -32363,7 +32648,7 @@ function readLegacySecret(appId) {
 function deleteLegacySecret(appId) {
   if (process.platform !== "darwin" || !appId) return false;
   try {
-    execFileSync("security", ["delete-generic-password", "-s", SERVICE, "-a", appId], { stdio: "ignore" });
+    execFileSync3("security", ["delete-generic-password", "-s", SERVICE, "-a", appId], { stdio: "ignore" });
     return true;
   } catch {
     return false;
@@ -32594,280 +32879,11 @@ function quoteField(target, quote) {
   return quote && target.kind === "group" ? { quoted_message_id: quote } : {};
 }
 
-// src/service.ts
-import { execFileSync as execFileSync2 } from "node:child_process";
-import * as crypto from "node:crypto";
-import * as fs7 from "node:fs";
-import * as os4 from "node:os";
-import * as path8 from "node:path";
-import { fileURLToPath } from "node:url";
-var BASE_LABEL = "dev.orca-seatalk";
-var DEFAULT_HOME = path8.join(os4.homedir(), ".orca-seatalk");
-function launcherPath(platform = process.platform) {
-  const fromEnv = process.env.ORCA_SEATALK_LAUNCHER;
-  if (fromEnv) return fromEnv;
-  const name = platform === "win32" ? "orca-seatalk.cmd" : "orca-seatalk";
-  return path8.resolve(path8.dirname(fileURLToPath(import.meta.url)), "..", "bin", name);
-}
-function serviceLabel(home) {
-  if (path8.resolve(home) === DEFAULT_HOME) return BASE_LABEL;
-  return `${BASE_LABEL}.${crypto.createHash("sha1").update(path8.resolve(home)).digest("hex").slice(0, 8)}`;
-}
-function plistPath(label) {
-  return path8.join(os4.homedir(), "Library", "LaunchAgents", `${label}.plist`);
-}
-function logPath(home) {
-  return path8.join(home, "logs", "connector.log");
-}
-function xml(s) {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-function renderPlist(opts) {
-  const env = { PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" };
-  if (path8.resolve(opts.home) !== DEFAULT_HOME) env.ORCA_SEATALK_HOME = opts.home;
-  const envXml = Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}</string>`).join("\n");
-  const log = xml(logPath(opts.home));
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>${xml(opts.label)}</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>${xml(opts.launcher)}</string>
-    <string>start</string>
-  </array>
-  <key>EnvironmentVariables</key>
-  <dict>
-${envXml}
-  </dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ThrottleInterval</key><integer>30</integer>
-  <key>StandardOutPath</key><string>${log}</string>
-  <key>StandardErrorPath</key><string>${log}</string>
-</dict>
-</plist>
-`;
-}
-function domain2() {
-  return `gui/${process.getuid?.() ?? 501}`;
-}
-function serviceStatus(label) {
-  const installed = fs7.existsSync(plistPath(label));
-  let out;
-  try {
-    out = execFileSync2("launchctl", ["print", `${domain2()}/${label}`], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  } catch {
-    return { installed, loaded: false, running: false };
-  }
-  const pid = /^\s*pid = (\d+)/m.exec(out)?.[1];
-  const state = /^\s*state = (\S+)/m.exec(out)?.[1];
-  const lastExit = /^\s*last exit code = (.+)$/m.exec(out)?.[1]?.trim();
-  return { installed, loaded: true, running: state === "running", pid: pid ? Number(pid) : void 0, lastExit };
-}
-async function installService(opts) {
-  const label = serviceLabel(opts.home);
-  const plist = plistPath(label);
-  fs7.mkdirSync(path8.dirname(plist), { recursive: true });
-  fs7.mkdirSync(path8.dirname(logPath(opts.home)), { recursive: true, mode: 448 });
-  fs7.writeFileSync(plist, renderPlist({ label, launcher: opts.launcher, home: opts.home }), { mode: 420 });
-  bootout(label);
-  for (let i = 0; i < 40 && serviceStatus(label).loaded; i++) await sleep(250);
-  let lastError = "";
-  for (let attempt = 0; attempt < 5; attempt++) {
-    try {
-      execFileSync2("launchctl", ["bootstrap", domain2(), plist], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"] });
-      return { label, plist, log: logPath(opts.home) };
-    } catch (err) {
-      lastError = String(err.stderr ?? err).trim();
-      if (serviceStatus(label).loaded) return { label, plist, log: logPath(opts.home) };
-      await sleep(1e3);
-    }
-  }
-  throw new Error(`launchctl bootstrap ${label} failed: ${lastError}`);
-}
-function uninstallService(home) {
-  const label = serviceLabel(home);
-  const plist = plistPath(label);
-  const was = fs7.existsSync(plist);
-  bootout(label);
-  fs7.rmSync(plist, { force: true });
-  return was;
-}
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-function bootout(label) {
-  try {
-    execFileSync2("launchctl", ["bootout", `${domain2()}/${label}`], { stdio: "ignore" });
-  } catch {
-  }
-}
-function otherConnectors(except) {
-  let out;
-  try {
-    out = execFileSync2("ps", ["-Ao", "pid=,command="], { encoding: "utf8" });
-  } catch {
-    return [];
-  }
-  const found = [];
-  for (const line of out.split("\n")) {
-    const m = /^\s*(\d+)\s+(.*)$/.exec(line);
-    if (!m) continue;
-    const pid = Number(m[1]);
-    const command = m[2];
-    if (pid === process.pid || except.includes(pid)) continue;
-    if (/(orca-seatalk(\.mjs)?|dist\/cli\.js|src\/cli\.ts) start\b/.test(command) && !/\bgrep\b/.test(command)) {
-      found.push({ pid, command });
-    }
-  }
-  return found;
-}
-function connectorMarkerPath(dataDir) {
-  return path8.join(dataDir, "connector.json");
-}
-function writeConnectorMarker(dataDir) {
-  const file2 = connectorMarkerPath(dataDir);
-  try {
-    fs7.mkdirSync(dataDir, { recursive: true, mode: 448 });
-    fs7.writeFileSync(file2, JSON.stringify({ pid: process.pid, sighup: ["reload-sessions"] }) + "\n", { mode: 384 });
-  } catch {
-  }
-  return () => {
-    try {
-      const m = JSON.parse(fs7.readFileSync(file2, "utf8"));
-      if (m.pid === process.pid) fs7.rmSync(file2, { force: true });
-    } catch {
-    }
-  };
-}
-function markedPid(dataDir) {
-  try {
-    const m = JSON.parse(fs7.readFileSync(connectorMarkerPath(dataDir), "utf8"));
-    return typeof m.pid === "number" && Array.isArray(m.sighup) && m.sighup.includes("reload-sessions") ? m.pid : null;
-  } catch {
-    return null;
-  }
-}
-function signalSessionsReload(home, dataDir) {
-  const pid = markedPid(dataDir);
-  if (pid === null) return "no running connector that reloads on SIGHUP";
-  if (process.platform === "win32") return `connector pid ${pid} re-reads sessions.json before its next message`;
-  if (process.platform === "darwin") {
-    const label = serviceLabel(home);
-    const st = serviceStatus(label);
-    if (st.running && st.pid === pid) {
-      try {
-        execFileSync2("launchctl", ["kill", "SIGHUP", `${domain2()}/${label}`], { stdio: "ignore" });
-        return `signalled launchd ${label} (pid ${pid}) to reload`;
-      } catch {
-      }
-    }
-  }
-  if (!otherConnectors([process.pid]).some((c) => c.pid === pid)) return "no running connector that reloads on SIGHUP";
-  try {
-    process.kill(pid, "SIGHUP");
-    return `signalled connector pid ${pid} to reload`;
-  } catch (err) {
-    return `could not signal connector pid ${pid}: ${String(err)}`;
-  }
-}
-
 // src/setup.ts
+import { createInterface } from "node:readline/promises";
 import * as fs9 from "node:fs";
 import * as os5 from "node:os";
 import * as path10 from "node:path";
-
-// src/windows.ts
-import { execFileSync as execFileSync3, spawn } from "node:child_process";
-import * as fs8 from "node:fs";
-import * as path9 from "node:path";
-var RUN_KEY = "HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-function psQuote(s) {
-  return `'${s.replace(/'/g, "''")}'`;
-}
-function powershell(script) {
-  const full = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$ErrorActionPreference = 'Stop'
-${script}`;
-  return execFileSync3(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(full, "utf16le").toString("base64")],
-    { encoding: "utf8", windowsHide: true, timeout: 3e4, stdio: ["ignore", "pipe", "pipe"] }
-  ).trim();
-}
-function autostartCommand(launcher, systemRoot = process.env.SystemRoot ?? "C:\\Windows") {
-  return `"${path9.win32.join(systemRoot, "System32", "conhost.exe")}" --headless "${launcher}" start`;
-}
-function readAutostart(name) {
-  const out = powershell(
-    `$p = Get-ItemProperty -Path ${psQuote(RUN_KEY)} -ErrorAction SilentlyContinue
-if ($p -and $p.PSObject.Properties[${psQuote(name)}]) { $p.PSObject.Properties[${psQuote(name)}].Value }`
-  );
-  return out || null;
-}
-function writeAutostart(name, command) {
-  powershell(
-    `New-ItemProperty -Path ${psQuote(RUN_KEY)} -Name ${psQuote(name)} -Value ${psQuote(command)} -PropertyType String -Force | Out-Null`
-  );
-}
-function isConnectorCommandLine(commandLine) {
-  return /(orca-seatalk\.mjs|[\\/]src[\\/]cli\.ts)"?\s+start(\s|$)/i.test(commandLine);
-}
-function commandLineOf(pid) {
-  try {
-    return powershell(`$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"
-if ($p) { $p.CommandLine }`) || null;
-  } catch {
-    return null;
-  }
-}
-function runningConnector(dataDir) {
-  let pid;
-  try {
-    pid = JSON.parse(fs8.readFileSync(connectorMarkerPath(dataDir), "utf8")).pid;
-  } catch {
-    return null;
-  }
-  if (typeof pid !== "number" || !isAlive(pid)) return null;
-  const commandLine = commandLineOf(pid);
-  return commandLine && isConnectorCommandLine(commandLine) ? pid : null;
-}
-function isAlive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM";
-  }
-}
-var sleep2 = (ms) => new Promise((r) => setTimeout(r, ms));
-async function stopConnector(pid, dataDir) {
-  try {
-    execFileSync3("taskkill", ["/PID", String(pid), "/F"], { windowsHide: true, stdio: "ignore" });
-  } catch {
-  }
-  for (let i = 0; i < 40 && isAlive(pid); i++) await sleep2(250);
-  if (isAlive(pid)) return false;
-  try {
-    const m = JSON.parse(fs8.readFileSync(connectorMarkerPath(dataDir), "utf8"));
-    if (m.pid === pid) fs8.rmSync(connectorMarkerPath(dataDir), { force: true });
-  } catch {
-  }
-  return true;
-}
-function startConnector(launcher) {
-  const child = spawn(process.execPath, [process.argv[1], "start"], {
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", ORCA_SEATALK_LAUNCHER: launcher },
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true
-  });
-  child.unref();
-  if (child.pid === void 0) throw new Error("the connector process did not start");
-  return child.pid;
-}
-
-// src/setup.ts
 var SEATALK_APP_STEPS = [
   "Create (or open) a bot app on the SeaTalk Open Platform, https://open.seatalk.io:",
   "1. Basic Info & Credentials: note the App ID. The App Secret goes in later through `orca-seatalk secret set`, never in chat.",
@@ -33072,7 +33088,7 @@ async function runSetup(o) {
   if (!o.service) {
     r.skip("service", "--no-service: start it with `orca-seatalk start`");
   } else if (process.platform === "win32") {
-    const code = await windowsService(r, { home, dataDir: cfg.dataDir, launcher, allowAutostart: o.allowAutostart === true });
+    const code = await windowsService(r, { home, dataDir: cfg.dataDir, launcher, allowAutostart: o.allowAutostart, json: o.json });
     if (code !== null) return code;
   } else if (process.platform !== "darwin") {
     r.skip("service", "launchd is macOS only: run `orca-seatalk start` under your own supervisor");
@@ -33141,25 +33157,39 @@ async function windowsService(r, o) {
       return r.fail("service", "autostart_failed", `could not read the startup entries: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
     }
     const desired = autostartCommand(o.launcher);
-    if (current === null && !o.allowAutostart) {
+    const disabled = optOutPath(o.home);
+    let choice = startupChoice(o.allowAutostart, current, fs9.existsSync(disabled));
+    const question = "Start Orca SeaTalk automatically when you sign in to Windows? [Y/n]";
+    if (choice === void 0 && !o.json && process.stdin.isTTY) {
+      const rl = createInterface({ input: process.stdin, output: process.stdout });
+      try {
+        while (choice === void 0) choice = parseStartupAnswer(await rl.question(question + " "));
+      } finally {
+        rl.close();
+      }
+    }
+    if (choice === void 0) {
       r.wait(
-        "service",
+        "autostart",
         "input",
-        `To keep the connector running, setup adds a startup entry "${label}" that starts it whenever the user signs in to Windows. It needs no administrator rights and shows in Settings > Apps > Startup, where it can be turned off. Ask the user whether to add it.`,
-        "With their yes, run setup again with --allow-autostart. Without it, run setup again with --no-service and start the connector by hand: `orca-seatalk start`."
+        question + " Yes is the default. Either choice starts the connector now.",
+        "Ask the user, then rerun setup with --allow-autostart for yes or --no-autostart for no."
       );
-      r.emit({ event: "result", ok: false, waiting: ["service"], detail: "waiting on: service" });
+      r.emit({ event: "result", ok: false, waiting: ["autostart"], detail: "waiting on: autostart" });
       return 3;
     }
-    if (current !== desired) {
-      try {
-        writeAutostart(label, desired);
-      } catch (err) {
-        return r.fail("service", "autostart_failed", `could not add the startup entry: ${errorText(err)}`, "Check that PowerShell runs, then run setup again.");
+    try {
+      if (choice) {
+        if (current !== desired) writeAutostart(label, desired);
+        fs9.rmSync(disabled, { force: true });
+        note = `startup entry ${label}; `;
+      } else {
+        if (current !== null) removeAutostart(label);
+        fs9.writeFileSync(disabled, "disabled\n");
+        note = "sign-in startup disabled; ";
       }
-      note = current === null ? `added startup entry ${label}; ` : `updated startup entry ${label}; `;
-    } else {
-      note = `startup entry ${label}; `;
+    } catch (err) {
+      return r.fail("service", "autostart_failed", errorText(err), "Check PowerShell and data directory permissions, then rerun setup.");
     }
   }
   const running = runningConnector(o.dataDir);
@@ -33359,7 +33389,8 @@ async function runDoctor(o) {
     const pid = runningConnector(cfg?.dataDir ?? home);
     if (pid !== null) add({ name: "service", status: "ok", detail: `connector running (pid ${pid}), log ${logPath(home)}` });
     else add({ name: "service", status: "fail", detail: "the connector is not running", fix: `Run \`${launcher} setup\` (or \`${launcher} start\`); if it stops again, read ${logPath(home)}.` });
-    if (entry === null) add({ name: "autostart", status: "warn", detail: `no startup entry "${label}": the connector will not start when you sign in`, fix: `Run \`${launcher} setup\`.` });
+    if (entry === null && fs10.existsSync(optOutPath(home))) add({ name: "autostart", status: "info", detail: "sign-in startup disabled by choice" });
+    else if (entry === null) add({ name: "autostart", status: "warn", detail: `no startup entry "${label}": the connector will not start when you sign in`, fix: `Run \`${launcher} setup\`.` });
     else if (entry !== autostartCommand(launcher)) add({ name: "autostart", status: "warn", detail: `the startup entry "${label}" runs \`${entry}\`, not this checkout`, fix: `Run \`${launcher} setup --allow-autostart\`.` });
     else add({ name: "autostart", status: "ok", detail: `startup entry "${label}"` });
   }
@@ -43541,8 +43572,9 @@ Install and configure (AI agents: follow INSTALL.md):
                                   SeaTalk tools. Safe to run again; exits 0 done, 3 waiting on
                                   someone, 1 on an error.
       --replace-running           Stop a connector already running outside the service
-      --allow-autostart           Windows: the user agreed to a sign-in startup entry
-      --no-service                Do not install the launchd service (for testing)
+      --allow-autostart           Windows: start at sign-in (default answer: yes)
+      --no-autostart              Windows: start now only, remember this choice
+      --no-service                Skip service setup and startup
   orca-seatalk secret set [--stdin] | status | delete
                                   The App Secret in the config file (set asks in a hidden
                                   prompt, or a dialog when there is no terminal)
@@ -43564,7 +43596,7 @@ Environment: ORCA_BIN (the orca CLI), ORCA_SEATALK_HOME (instead of ~/.orca-seat
   ORCA_SEATALK_LOG_LEVEL (debug|info|warn|error)
 `;
 function parseArgs(argv) {
-  const args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, allowAutostart: false, purge: false, stdin: false };
+  const args = { command: [], all: false, json: false, allow: [], noService: false, replaceRunning: false, purge: false, stdin: false };
   const value = (i, flag) => {
     const v = argv[i];
     if (v === void 0 || v.startsWith("--")) throw new Error(`${flag} needs a value`);
@@ -43597,9 +43629,17 @@ function parseArgs(argv) {
       case "--replace-running":
         args.replaceRunning = true;
         break;
-      case "--allow-autostart":
-        args.allowAutostart = true;
+      case "--login":
+        args.login = true;
         break;
+      case "--allow-autostart":
+      case "--no-autostart": {
+        if (inline !== void 0) throw new Error(`${flag} takes no value`);
+        const enabled = flag === "--allow-autostart";
+        if (args.allowAutostart === !enabled) throw new Error("Conflicting autostart options");
+        args.allowAutostart = enabled;
+        break;
+      }
       case "--purge":
         args.purge = true;
         break;
@@ -43617,17 +43657,35 @@ function parseArgs(argv) {
   }
   return args;
 }
-async function start(cfg) {
+async function start(cfg, login = false) {
   const log = logger("main");
   const orca = new OrcaCli(findOrcaBin(cfg.orca.bin));
-  const status = await orca.status().catch((err) => {
-    throw new Error(`Orca is not reachable (${errorText(err)}). Start Orca (or run \`orca open\`) first.`);
-  });
-  if (status.runtime && status.runtime.reachable === false) {
-    throw new Error("Orca's runtime is not reachable. Start Orca (or run `orca open`) first.");
+  if (process.platform === "win32") {
+    if (runningConnector(cfg.dataDir) !== null) throw new Error("The connector is already running.");
+    process.once("exit", writeConnectorMarker(cfg.dataDir));
   }
+  const checkRuntime = async () => {
+    const status2 = await orca.status().catch((err) => {
+      throw new Error(`Orca is not reachable (${errorText(err)}). Start Orca (or run \`orca open\`) first.`);
+    });
+    if (status2.runtime && status2.runtime.reachable === false) {
+      throw new Error("Orca's runtime is not reachable. Start Orca (or run `orca open`) first.");
+    }
+    return status2;
+  };
   const client = new SeaTalkClient(cfg.seatalk.appId, cfg.seatalk.appSecret);
-  await client.getAccessToken();
+  let status;
+  for (let delay = 2e3; ; delay = Math.min(6e4, delay * 2)) {
+    try {
+      status = await checkRuntime();
+      await client.getAccessToken();
+      break;
+    } catch (err) {
+      if (!login) throw err;
+      log.warn("waiting for Orca and SeaTalk after sign-in", { error: errorText(err), delay });
+      await new Promise((resolve3) => setTimeout(resolve3, delay));
+    }
+  }
   const bot = await resolveBot(orca, cfg.orca.bot);
   if (bot.paused) log.warn("the Orca bot is paused; it will not answer until resumed", { bot: bot.name });
   const access = cfg.access;
@@ -43652,8 +43710,7 @@ async function start(cfg) {
     log.info("SIGHUP: re-reading sessions");
     store.reload();
   });
-  const removeMarker = writeConnectorMarker(cfg.dataDir);
-  process.once("exit", removeMarker);
+  if (process.platform !== "win32") process.once("exit", writeConnectorMarker(cfg.dataDir));
   log.info("starting", {
     bot: bot.name,
     agent: bot.agent,
@@ -43698,7 +43755,7 @@ async function main() {
         logToFile(logPath(defaultDataDir()));
         logCrashes();
       }
-      await start(loadConfig());
+      await start(loadConfig(), process.platform === "win32" && args.login);
       return;
     case "mcp": {
       const cfg = loadConfig();
